@@ -36,9 +36,9 @@ If the user explicitly requests interactive UI testing, use this workflow:
      --owner capcap --all --pretty
    ```
 
-   `capcap agent` is off by default. If it exits with code 77
-   (`agent_disabled`), ask the user to turn on Agent Command Line in
-   Settings > Permissions instead of writing the preference yourself.
+   Invoke the binary directly from the terminal or agent host; do not launch
+   headless commands through LaunchServices. A refused launch returns exit 77
+   (`agent_disabled`). Screen access is still governed by macOS.
 
    Verify `ownerName`, `ownerPID`, window frame, and layer. A shallow
    Accessibility tree is normal for custom AppKit panels and is not evidence

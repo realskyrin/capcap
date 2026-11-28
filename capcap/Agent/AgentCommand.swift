@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 
 enum AgentCommand {
@@ -46,17 +47,19 @@ private struct AgentCLI {
 
     func run() throws -> AgentResponse {
         let execute = try parse()
-        guard Defaults.agentCommandsEnabled else {
-            throw AgentCLIError.disabled(
-                "capcap agent commands are disabled; turn on Agent Command Line in capcap Settings > Permissions"
-            )
+        switch AgentLaunchPolicy.evaluate(currentPID: getpid(), responsiblePID: AgentLaunchPolicy.responsiblePID()) {
+        case .callerAttributed:
+            break
+        case .selfAttributed:
+            throw AgentCLIError.disabled("Run the capcap executable directly from Terminal or your agent host")
+        case .unavailable:
+            throw AgentCLIError.disabled("macOS process responsibility could not be verified; agent command not run")
         }
         return try execute()
     }
 
-    // Parsing runs before the Settings gate so help and usage errors work while
-    // agent commands are off. Keep screen, window, and file content access in
-    // the returned closure.
+    // Parse before the launch gate so help and syntax errors still work.
+    // Keep screen/window queries and filesystem resolution in the returned closure.
     private func parse() throws -> () throws -> AgentResponse {
         guard let subcommand = arguments.first else {
             throw AgentCLIError.usage("Missing agent subcommand")
@@ -80,6 +83,7 @@ private struct AgentCLI {
         case "validate":
             let options = try AgentAnnotateOptions.parse(Array(arguments.dropFirst()), validationOnly: true)
             return {
+                try AgentIO.validateFileAliases(inputs: [options.inputURL, options.specURL], outputs: [options.metaURL].compactMap { $0 })
                 let result = try AgentAnnotator.annotate(options: options, validationOnly: true)
                 return AgentResponse(metadata: result.metadata, metadataURL: options.metaURL, pretty: options.pretty)
             }
@@ -87,6 +91,7 @@ private struct AgentCLI {
         case "annotate":
             let options = try AgentAnnotateOptions.parse(Array(arguments.dropFirst()))
             return {
+                try AgentIO.validateFileAliases(inputs: [options.inputURL, options.specURL], outputs: [options.outputURL] + [options.metaURL].compactMap { $0 })
                 let result = try AgentAnnotator.annotate(options: options)
                 return AgentResponse(
                     metadata: result.metadata,
@@ -98,6 +103,7 @@ private struct AgentCLI {
         case "capture":
             let options = try AgentCaptureOptions.parse(Array(arguments.dropFirst()))
             return {
+                try AgentIO.validateFileAliases(inputs: [], outputs: [options.outputURL] + [options.metaURL].compactMap { $0 })
                 let result = try AgentCapturer.capture(options: options)
                 return AgentResponse(
                     metadata: result.metadata,
@@ -109,6 +115,7 @@ private struct AgentCLI {
         case "run":
             let options = try AgentRunOptions.parse(Array(arguments.dropFirst()))
             return {
+                try AgentIO.validateFileAliases(inputs: [options.specURL], outputs: [options.outputURL] + [options.shotOutputURL, options.metaURL].compactMap { $0 })
                 let result = try AgentRunner.run(options: options)
                 return AgentResponse(
                     metadata: result.metadata,
@@ -156,8 +163,8 @@ private struct AgentCLI {
     Discover the complete annotation contract with agent schema
     Validate against the exact image before rendering with agent validate
     Image coordinates are pixels; capture rects/window frames are global CG points
-    Agent commands are off by default; turn on Agent Command Line in capcap Settings > Permissions
-    Errors are JSON on stderr; exit 64 means invalid arguments, exit 1 means operation failed, exit 77 means agent commands are disabled
+    Run the capcap executable directly from a terminal or agent host
+    Errors are JSON on stderr; exit 64 means invalid arguments, exit 1 means operation failed, exit 77 means the launch context was refused
     Coordinates are pixels with a top-left origin
     """
 }
@@ -946,10 +953,16 @@ enum AgentIO {
         guard (inputs + outputs).allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
             throw AgentCLIError.usage("File paths must not be empty")
         }
-        let inputURLs = inputs.map { fileURL(from: $0).resolvingSymlinksInPath() }
-        let outputURLs = outputs.map { fileURL(from: $0).resolvingSymlinksInPath() }
-        guard Set(outputURLs).count == outputURLs.count,
-              !outputURLs.contains(where: { inputURLs.contains($0) }) else {
+        try validateDistinctURLs(inputs: inputs.map(fileURL(from:)), outputs: outputs.map(fileURL(from:)))
+    }
+
+    static func validateFileAliases(inputs: [URL], outputs: [URL]) throws {
+        try validateDistinctURLs(inputs: inputs.map { $0.resolvingSymlinksInPath() },
+                                 outputs: outputs.map { $0.resolvingSymlinksInPath() })
+    }
+
+    private static func validateDistinctURLs(inputs: [URL], outputs: [URL]) throws {
+        guard Set(outputs).count == outputs.count, !outputs.contains(where: { inputs.contains($0) }) else {
             throw AgentCLIError.usage("Output paths must be distinct from inputs and each other")
         }
     }
@@ -971,10 +984,10 @@ enum AgentIO {
     static func fileURL(from path: String) -> URL {
         let expanded = (path as NSString).expandingTildeInPath
         if expanded.hasPrefix("/") {
-            return URL(fileURLWithPath: expanded).standardizedFileURL
+            return URL(fileURLWithPath: expanded, isDirectory: false).standardizedFileURL
         }
         return URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-            .appendingPathComponent(expanded)
+            .appendingPathComponent(expanded, isDirectory: false)
             .standardizedFileURL
     }
 
