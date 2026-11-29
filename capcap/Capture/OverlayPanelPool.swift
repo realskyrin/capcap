@@ -147,10 +147,11 @@ final class OverlayPanelPool {
 
     private func makePanel(for screen: NSScreen) -> OverlayPanel {
         let panel = OverlayPanel(
-            contentRect: screen.frame,
+            contentRect: NSRect(origin: .zero, size: screen.frame.size),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
-            defer: false
+            defer: false,
+            screen: screen
         )
         panel.isReleasedWhenClosed = false
         panel.isExcludedFromWindowsMenu = true

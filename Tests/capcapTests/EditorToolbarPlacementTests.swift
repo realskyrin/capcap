@@ -7,6 +7,19 @@ final class EditorToolbarPlacementTests: XCTestCase {
     private let toolbarSize = NSSize(width: 720, height: 44)
     private let sideToolbarSize = NSSize(width: 44, height: 300)
 
+    func testFractionalSelectionProducesIntegralToolbarOrigins() {
+        let selection = NSRect(x: 200.3, y: 300.7, width: 900.4, height: 500.6)
+        let primary = EditorToolbarPlacement.primaryToolbarRect(referenceRect: selection, in: bounds,
+                                                                size: toolbarSize, topSafeInset: 38)
+        let side = EditorToolbarPlacement.sideToolbarRect(referenceRect: selection, in: bounds,
+                                                          size: sideToolbarSize, avoiding: primary)
+        for rect in [primary, side] {
+            XCTAssertTrue(bounds.contains(rect))
+            XCTAssertEqual(rect.minX, rect.minX.rounded())
+            XCTAssertEqual(rect.minY, rect.minY.rounded())
+        }
+    }
+
     func testPrimaryToolbarReservesTopSafeInsetWhenSelectionFillsScreen() {
         let rect = EditorToolbarPlacement.primaryToolbarRect(
             referenceRect: bounds,

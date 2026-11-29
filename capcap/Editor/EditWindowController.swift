@@ -24,6 +24,12 @@ struct ScrollCaptureKeyState {
 enum EditorToolbarPlacement {
     private static let edgeMargin: CGFloat = 8
 
+    fileprivate static func aligned(_ rect: NSRect, in bounds: NSRect) -> NSRect {
+        NSRect(x: max(ceil(bounds.minX), min(floor(bounds.maxX - rect.width), rect.minX.rounded())),
+               y: max(ceil(bounds.minY), min(floor(bounds.maxY - rect.height), rect.minY.rounded())),
+               width: rect.width, height: rect.height)
+    }
+
     static func primaryToolbarRect(
         referenceRect: NSRect,
         in bounds: NSRect,
@@ -45,7 +51,9 @@ enum EditorToolbarPlacement {
         }
         y = max(minimumY, min(maximumY, y))
 
-        return NSRect(x: x, y: y, width: width, height: height)
+        var available = bounds.insetBy(dx: margin, dy: margin)
+        available.size.height -= max(0, topSafeInset)
+        return aligned(NSRect(x: x, y: y, width: width, height: height), in: available)
     }
 
     static func sideToolbarRect(
@@ -70,7 +78,8 @@ enum EditorToolbarPlacement {
         let maximumY = bounds.maxY - height - margin
         var y = max(minimumY, min(maximumY, referenceRect.minY))
 
-        var rect = NSRect(x: x, y: y, width: width, height: height)
+        let available = bounds.insetBy(dx: margin, dy: margin)
+        var rect = aligned(NSRect(x: x, y: y, width: width, height: height), in: available)
 
         if let primary = primaryFrame, rect.intersects(primary) {
             // Try to sit fully above the primary toolbar's band; fall back
@@ -82,6 +91,7 @@ enum EditorToolbarPlacement {
                 y = max(minimumY, primary.minY - margin - height)
             }
             rect.origin.y = y
+            rect = aligned(rect, in: available)
         }
 
         return rect
@@ -3345,8 +3355,8 @@ class EditWindowController {
     private func toolbarRect(in bounds: NSRect, size: NSSize) -> NSRect {
         if isFullScreenImageEditor {
             let area = fullScreenEditorBounds
-            return NSRect(x: area.midX - size.width / 2, y: area.minY + 16,
-                          width: size.width, height: size.height)
+            return EditorToolbarPlacement.aligned(NSRect(x: area.midX - size.width / 2, y: area.minY + 16,
+                          width: size.width, height: size.height), in: area)
         }
         return EditorToolbarPlacement.primaryToolbarRect(
             referenceRect: outerVisualRect(in: bounds),
@@ -3372,8 +3382,8 @@ class EditWindowController {
     ) -> NSRect {
         if isFullScreenImageEditor {
             let area = fullScreenEditorBounds
-            return NSRect(x: area.maxX - size.width - 16, y: area.midY - size.height / 2,
-                          width: size.width, height: size.height)
+            return EditorToolbarPlacement.aligned(NSRect(x: area.maxX - size.width - 16, y: area.midY - size.height / 2,
+                          width: size.width, height: size.height), in: area)
         }
         return EditorToolbarPlacement.sideToolbarRect(
             referenceRect: outerVisualRect(in: bounds),
@@ -3392,11 +3402,11 @@ class EditWindowController {
     ) -> NSRect {
         if isFullScreenImageEditor {
             let area = fullScreenEditorBounds
-            return NSRect(
+            return EditorToolbarPlacement.aligned(NSRect(
                 x: max(area.minX + 8, min(area.midX - width / 2, area.maxX - width - 8)),
                 y: area.minY + 24 + (toolbarView?.preferredSize.height ?? 0) + offset,
                 width: width, height: height
-            )
+            ), in: area)
         }
         let margin: CGFloat = 8
         let x = clampedX(toolbarFrame.midX - width / 2, width: width, in: bounds, margin: margin)
@@ -3406,7 +3416,7 @@ class EditWindowController {
         }
         y = max(margin, min(bounds.maxY - height - margin, y))
 
-        return NSRect(x: x, y: y, width: width, height: height)
+        return EditorToolbarPlacement.aligned(NSRect(x: x, y: y, width: width, height: height), in: bounds.insetBy(dx: margin, dy: margin))
     }
 
     private func clampedX(_ proposedX: CGFloat, width: CGFloat, in bounds: NSRect, margin: CGFloat) -> CGFloat {
@@ -3415,6 +3425,7 @@ class EditWindowController {
 
     private func styleFloatingHUD(_ view: NSView) {
         view.wantsLayer = true
+        view.refreshToolbarBackingScale()
         view.layer?.shadowColor = NSColor.black.cgColor
         view.layer?.shadowOpacity = 0.25
         view.layer?.shadowRadius = 10
@@ -3500,10 +3511,45 @@ final class EditorScrollView: NSScrollView {
     }
 }
 
+private extension NSView {
+    func refreshToolbarBackingScale() {
+        if let window { layer?.contentsScale = window.backingScaleFactor }
+        needsDisplay = true
+    }
+
+    func drawToolbarSymbol(_ image: NSImage, color: NSColor, opacity: CGFloat = 1) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        let transform = context.ctm
+        let contextScale = hypot(transform.a, transform.b)
+        let scale = contextScale.isFinite && contextScale > 0 ? contextScale : (window?.backingScaleFactor ?? 1)
+        let rect = NSRect(x: ((bounds.midX - image.size.width / 2) * scale).rounded() / scale,
+                          y: ((bounds.midY - image.size.height / 2) * scale).rounded() / scale,
+                          width: image.size.width, height: image.size.height)
+        context.saveGState()
+        context.setAlpha(opacity)
+        context.beginTransparencyLayer(auxiliaryInfo: nil)
+        image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        color.setFill()
+        rect.fill(using: .sourceAtop)
+        context.endTransparencyLayer()
+        context.restoreGState()
+    }
+}
+
 /// A row (horizontal) or column (vertical) of editor buttons built from a
 /// `[ToolbarItemID]`. Both the primary toolbar and the side toolbar are
 /// instances of this class — only `orientation` and the item list differ.
 class ToolbarView: NSView {
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        refreshToolbarBackingScale()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        refreshToolbarBackingScale()
+    }
+
     enum Orientation { case horizontal, vertical }
 
     /// Button run geometry. `preferredSize` derives the capsule size from
@@ -3738,8 +3784,14 @@ class ToolButton: NSButton {
         super.mouseDown(with: event)
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        refreshToolbarBackingScale()
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        refreshToolbarBackingScale()
         if window == nil { ToolTipWindow.hide() }
     }
 
@@ -3758,21 +3810,7 @@ class ToolButton: NSButton {
         // points and let NSImage rasterize for the current graphics context.
         guard let image else { return }
         let color = isSelected ? selectedColor : normalColor
-        let tinted = NSImage(size: image.size, flipped: false) { rect in
-            image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
-            color.setFill()
-            rect.fill(using: .sourceAtop)
-            return true
-        }
-        let imageRect = NSRect(
-            x: bounds.midX - image.size.width / 2,
-            y: bounds.midY - image.size.height / 2,
-            width: image.size.width,
-            height: image.size.height
-        )
-        tinted.draw(in: imageRect, from: .zero, operation: .sourceOver,
-                    fraction: !isEnabled ? 0.5 : (isHighlighted ? 0.65 : 1),
-                    respectFlipped: true, hints: nil)
+        drawToolbarSymbol(image, color: color, opacity: !isEnabled ? 0.5 : (isHighlighted ? 0.65 : 1))
     }
 }
 
@@ -3840,8 +3878,14 @@ final class MoveSelectionDragHandle: NSView {
         ToolTipWindow.hide()
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        refreshToolbarBackingScale()
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        refreshToolbarBackingScale()
         if window == nil { ToolTipWindow.hide() }
     }
 
@@ -3883,20 +3927,7 @@ final class MoveSelectionDragHandle: NSView {
             accessibilityDescription: "Move selection"
         )?.withSymbolConfiguration(config) else { return }
 
-        let tint = NSImage(size: img.size, flipped: false) { rect in
-            img.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
-            NSColor.labelColor.set()
-            rect.fill(using: .sourceAtop)
-            return true
-        }
-
-        let drawRect = NSRect(
-            x: bounds.midX - tint.size.width / 2,
-            y: bounds.midY - tint.size.height / 2,
-            width: tint.size.width,
-            height: tint.size.height
-        )
-        tint.draw(in: drawRect)
+        drawToolbarSymbol(img, color: .labelColor)
     }
 }
 

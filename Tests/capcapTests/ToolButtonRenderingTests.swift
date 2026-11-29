@@ -28,6 +28,27 @@ final class ToolButtonRenderingTests: XCTestCase {
         }
     }
 
+    func testSymbolOriginAndWindowBackingScale() throws {
+        _ = NSApplication.shared
+        let frame = NSRect(x: 0, y: 0, width: 40, height: 40)
+        let image = NSImage(size: NSSize(width: 9, height: 9), flipped: false) { rect in
+            NSColor.black.setFill()
+            rect.fill()
+            return true
+        }
+        let button = ToolButton(frame: frame, symbolName: "", normalColor: .black,
+                                selectedColor: .black, iconImage: image)
+        let bitmap = try render(scale: 1) { button.draw(button.bounds) }
+        XCTAssertEqual(bitmap.colorAt(x: 15, y: 20)?.alphaComponent, 0)
+        XCTAssertEqual(bitmap.colorAt(x: 24, y: 20)?.alphaComponent, 1)
+
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true)
+        button.wantsLayer = true
+        button.layer?.contentsScale = 3
+        window.contentView?.addSubview(button)
+        XCTAssertEqual(button.layer?.contentsScale, window.backingScaleFactor)
+    }
+
     private func render(scale: Int, draw: () -> Void) throws -> NSBitmapImageRep {
         let bitmap = try XCTUnwrap(NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: 40 * scale, pixelsHigh: 40 * scale,
