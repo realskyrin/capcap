@@ -98,6 +98,11 @@ class SelectionView: NSView {
     var selectionSizeLabelOverride: String? {
         didSet { needsDisplay = true }
     }
+    var sizeLabelAvoidanceRects: [NSRect] = [] {
+        didSet {
+            if sizeLabelAvoidanceRects != oldValue { needsDisplay = true }
+        }
+    }
 
     // MARK: - Pre-captured Snapshot
 
@@ -494,6 +499,8 @@ class SelectionView: NSView {
             }
             NSCursor.crosshair.set()
             updateWindowHover(with: event)
+            // 放大镜随鼠标移动，同一窗口内也要重新计算尺寸提示的避让位置
+            if hoverWindowRect != nil { needsDisplay = true }
         } else {
             updateCursor(at: point)
         }
@@ -618,7 +625,7 @@ class SelectionView: NSView {
             context.setLineWidth(borderWidth + 1)
             context.stroke(hoverRect.insetBy(dx: -1.5, dy: -1.5))
             // Size label
-            SelectionView.drawSizeLabel(context: context, rect: hoverRect)
+            drawSizeLabel(context: context, rect: hoverRect)
             return
         }
 
@@ -660,10 +667,13 @@ class SelectionView: NSView {
         if state == .selected && selectionInteractionEnabled {
             // Draw 8 control handles
             drawHandles(context: context, rect: rect)
-            // Draw size label
-            SelectionView.drawSizeLabel(context: context, rect: rect)
+        }
+        // 拖选时复用同一尺寸提示，保留鼠标移动已经触发的逐帧重绘
+        if state == .drawing || (state == .selected && selectionInteractionEnabled) {
+            drawSizeLabel(context: context, rect: rect,
+                          text: state == .selected ? selectionSizeLabelOverride : nil)
         } else if state == .selected, let selectionSizeLabelOverride {
-            SelectionView.drawSizeLabel(context: context, rect: rect, text: selectionSizeLabelOverride)
+            drawSizeLabel(context: context, rect: rect, text: selectionSizeLabelOverride)
         }
     }
 
@@ -721,17 +731,24 @@ class SelectionView: NSView {
         }
     }
 
-    static func drawSizeLabel(context: CGContext, rect: NSRect, text: String? = nil) {
+    func drawSizeLabel(context: CGContext, rect: NSRect, text: String? = nil) {
         let text = text ?? "\(Int(rect.width)) x \(Int(rect.height))"
         let attrs: [NSAttributedString.Key: Any] = [
             .foregroundColor: NSColor.white,
             .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         ]
         let size = text.size(withAttributes: attrs)
-        // Position above the top-left corner of selection
-        let labelX = rect.origin.x
-        let labelY = rect.origin.y + rect.height + 4  // Above top edge (AppKit coords: y increases upward)
-        let labelRect = NSRect(x: labelX, y: labelY, width: size.width + 8, height: size.height + 4)
+        var obstacles = sizeLabelAvoidanceRects
+        if let window {
+            // 浮窗使用屏幕坐标，转换到当前显示器的选区坐标后再参与避让
+            obstacles += NSApp.windows.filter {
+                $0.isVisible && ($0 is CursorChipWindow || $0 is MagnifierLensPanelWindow || $0 is ToolTipWindow)
+            }.map { convert(window.convertFromScreen($0.frame), from: nil) }
+        }
+        guard let labelRect = Self.sizeLabelRect(
+            for: rect, size: NSSize(width: ceil(size.width) + 8, height: ceil(size.height) + 4),
+            in: bounds, avoiding: obstacles
+        ) else { return }
 
         // Draw background
         context.setFillColor(NSColor.black.withAlphaComponent(0.6).cgColor)
@@ -742,6 +759,55 @@ class SelectionView: NSView {
         // Draw text
         let textOrigin = NSPoint(x: labelRect.origin.x + 4, y: labelRect.origin.y + 2)
         text.draw(at: textOrigin, withAttributes: attrs)
+    }
+
+    static func sizeLabelRect(
+        for rect: NSRect, size: NSSize, in bounds: NSRect, avoiding obstacles: [NSRect] = []
+    ) -> NSRect? {
+        let gap: CGFloat = 8
+        let safe = bounds.insetBy(dx: 4, dy: 4)
+        guard size.width > 0, size.height > 0,
+              size.width <= safe.width, size.height <= safe.height else { return nil }
+        let blocked = obstacles.map { $0.insetBy(dx: -4, dy: -4) }
+        let left = rect.minX
+        let right = rect.maxX - size.width
+        let above = rect.maxY + gap
+        let below = rect.minY - size.height - gap
+        var origins = [
+            NSPoint(x: left, y: above), NSPoint(x: right, y: above),
+            NSPoint(x: left, y: below), NSPoint(x: right, y: below),
+            NSPoint(x: rect.minX - size.width - gap, y: rect.maxY - size.height),
+            NSPoint(x: rect.maxX + gap, y: rect.maxY - size.height)
+        ]
+        let xs = [left, right, safe.minX, safe.maxX - size.width]
+            + blocked.flatMap { [$0.minX - size.width - gap, $0.maxX + gap] }
+        let ys = [above, below, safe.maxY - size.height, safe.minY]
+            + blocked.flatMap { [$0.minY - size.height - gap, $0.maxY + gap] }
+        origins += ys.flatMap { y in xs.map { NSPoint(x: $0, y: y) } }
+
+        var best: NSRect?
+        var leastObstruction = CGFloat.infinity
+        var leastSelectionOverlap = CGFloat.infinity
+        for origin in origins {
+            let candidate = NSRect(x: max(safe.minX, min(origin.x, safe.maxX - size.width)),
+                                   y: max(safe.minY, min(origin.y, safe.maxY - size.height)),
+                                   width: size.width, height: size.height)
+            let obstruction = blocked.reduce(CGFloat.zero) { area, obstacle in
+                let overlap = candidate.intersection(obstacle)
+                return area + (overlap.isNull ? 0 : overlap.width * overlap.height)
+            }
+            let overlap = candidate.intersection(rect)
+            let selectionOverlap = overlap.isNull ? 0 : overlap.width * overlap.height
+            // 优先避开操作区；仅在满屏等没有外侧空间的情况下覆盖最少的选区内容
+            if obstruction < leastObstruction
+                || (obstruction == leastObstruction && selectionOverlap < leastSelectionOverlap) {
+                best = candidate
+                leastObstruction = obstruction
+                leastSelectionOverlap = selectionOverlap
+            }
+            if obstruction == 0 && selectionOverlap == 0 { break }
+        }
+        return best
     }
 
     // MARK: - Handle Positions

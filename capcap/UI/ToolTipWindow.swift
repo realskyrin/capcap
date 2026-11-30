@@ -21,6 +21,7 @@ final class ToolTipWindow: NSPanel {
         cancelPending()
         current?.orderOut(nil)
         current = nil
+        redrawSelectionSizeLabels()
     }
 
     private static func cancelPending() {
@@ -41,9 +42,21 @@ final class ToolTipWindow: NSPanel {
 
         tip.alphaValue = 0
         tip.orderFrontRegardless()
+        redrawSelectionSizeLabels()
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.12
             tip.animator().alphaValue = 1.0
+        }
+    }
+
+    private static func redrawSelectionSizeLabels() {
+        // 提示是独立浮窗，显隐不会自动触发下方选区重绘，需同步更新避让位置
+        for window in NSApp.windows {
+            guard let selectionView = window.contentView as? SelectionView else { continue }
+            selectionView.needsDisplay = true
+            for case let chrome as SelectionChromeOverlay in selectionView.subviews {
+                chrome.needsDisplay = true
+            }
         }
     }
 

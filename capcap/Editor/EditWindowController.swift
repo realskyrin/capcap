@@ -193,7 +193,9 @@ class EditWindowController {
     /// Optional vertical toolbar on the left/right of the selection. Created
     /// only when the user has assigned tools to it in settings.
     private var sideToolbarView: ToolbarView?
-    private var subToolbarView: NSView?
+    private var subToolbarView: NSView? {
+        didSet { updateSelectionChromePresentation() }
+    }
     private var qrCodeOverlayView: QRCodeChoiceOverlayView?
     private var qrCodeDetectionGeneration = 0
     private var captureRect: CGRect
@@ -204,7 +206,9 @@ class EditWindowController {
     private let onRecordingSelection: ((NSRect, NSScreen) -> Void)?
     private let onRequestFocusReturn: (() -> Void)?
     private var activeTool: EditTool = .none
-    private var beautifySubToolbarView: BeautifySubToolbar?
+    private var beautifySubToolbarView: BeautifySubToolbar? {
+        didSet { updateSelectionChromePresentation() }
+    }
     private var isBeautifyActive: Bool = false
     private var currentBeautifyPreset: BeautifyPreset?
     private var currentBeautifyShadowSize: CGFloat = CGFloat(Defaults.lastBeautifyShadowSize)
@@ -1435,7 +1439,16 @@ class EditWindowController {
 
     private func updateSelectionChromePresentation() {
         let isVisible = shouldShowSelectionChrome
+        // 提示显示在按钮上方 6 点、固定高 22 点，提前留白可避免悬停时遮住尺寸
+        hostSelectionView?.sizeLabelAvoidanceRects = [toolbarView, sideToolbarView,
+                                                      subToolbarView, beautifySubToolbarView]
+            .compactMap { view in
+                guard let view, !view.isHidden else { return nil }
+                return NSRect(x: view.frame.minX, y: view.frame.minY,
+                              width: view.frame.width, height: view.frame.height + 28)
+            }
         selectionChromeOverlay?.isHidden = !isVisible
+        selectionChromeOverlay?.needsDisplay = true
         selectionChromeOverlay?.update(
             rect: selectionViewRect,
             active: isVisible
@@ -3114,6 +3127,7 @@ class EditWindowController {
         canvasView = nil
         selectionChromeOverlay?.removeFromSuperview()
         selectionChromeOverlay = nil
+        hostSelectionView?.sizeLabelAvoidanceRects = []
         hostSelectionView?.annotationToolActive = false
         hostSelectionView?.selectionInteractionEnabled = true
         hostSelectionView?.scrollCaptureActive = false
@@ -7030,7 +7044,7 @@ final class SelectionChromeOverlay: NSView {
         // The SelectionView draws its own size label underneath, but the
         // editor image/beautify frame covers it. Re-draw it here, above the
         // frame, preserving the original-pixel label used by fixed images.
-        SelectionView.drawSizeLabel(
+        selectionView?.drawSizeLabel(
             context: context,
             rect: rect,
             text: selectionView?.selectionSizeLabelOverride
