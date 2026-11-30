@@ -437,6 +437,8 @@ enum L10n {
     // Microphone permission row
     static var microphonePermission: String { s("microphonePermission") }
     static var microphoneDescription: String { s("microphoneDescription") }
+    static var agentCommandsToggleLabel: String { s("agentCommandsToggleLabel") }
+    static var agentCommandsToggleHint: String { s("agentCommandsToggleHint") }
     static func screenshotSaved(to path: String) -> String {
         String(format: s("screenshotSaved"), path)
     }
@@ -484,6 +486,8 @@ enum L10n {
     static var tipMoveSelection: String { s("tipMoveSelection") }
     static var tipScrollCapture: String { s("tipScrollCapture") }
     static var tipBeautify: String { s("tipBeautify") }
+    static var tipCrop: String { s("tipCrop") }
+    static var imageCropHint: String { s("imageCropHint") }
     static var tipRotate: String { s("tipRotate") }
     static var tipRotateLeft: String { s("tipRotateLeft") }
     static var tipRotateRight: String { s("tipRotateRight") }
@@ -735,6 +739,15 @@ enum L10n {
     static var uploadFieldEndpointArea: String { s("uploadFieldEndpointArea") }
     static var uploadFieldEndpointOptional: String { s("uploadFieldEndpointOptional") }
     static var uploadFieldAccountId: String { s("uploadFieldAccountId") }
+    static var uploadPresetLabel: String { s("uploadPresetLabel") }
+    static var uploadPresetEasyImages: String { s("uploadPresetEasyImages") }
+    static var uploadPresetOther: String { s("uploadPresetOther") }
+    static var uploadFieldCustomSiteURL: String { s("uploadFieldCustomSiteURL") }
+    static var uploadFieldCustomToken: String { s("uploadFieldCustomToken") }
+    static var uploadFieldCustomFormFields: String { s("uploadFieldCustomFormFields") }
+    static var uploadCustomOtherHint: String { s("uploadCustomOtherHint") }
+    static var uploadCustomPresetHint: String { s("uploadCustomPresetHint") }
+    static var uploadTestUploadButton: String { s("uploadTestUploadButton") }
     static var uploadFieldCustomEndpoint: String { s("uploadFieldCustomEndpoint") }
     static var uploadFieldCustomFileField: String { s("uploadFieldCustomFileField") }
     static var uploadFieldCustomHeadersOptional: String { s("uploadFieldCustomHeadersOptional") }
@@ -784,6 +797,8 @@ enum L10n {
     static var uploadCustomInvalidEndpoint: String { s("uploadCustomInvalidEndpoint") }
     static var uploadCustomInvalidFileField: String { s("uploadCustomInvalidFileField") }
     static var uploadCustomInvalidHeader: String { s("uploadCustomInvalidHeader") }
+    static var uploadCustomInvalidToken: String { s("uploadCustomInvalidToken") }
+    static var uploadCustomInvalidFormFields: String { s("uploadCustomInvalidFormFields") }
     static var uploadCustomResponseURLMissing: String { s("uploadCustomResponseURLMissing") }
     static func missingField(_ key: String) -> String {
         String(format: s("missingField"), key)
@@ -2333,6 +2348,26 @@ struct Defaults {
             if oldValue != newValue {
                 NotificationCenter.default.post(name: .clipboardTextCacheEnabledDidChange, object: nil)
             }
+        }
+    }
+
+    private static let appPreferencesDomain = (Bundle.main.bundleIdentifier ?? "cn.skyrin.capcap") as CFString
+
+    /// Gates the headless `capcap agent` CLI, which can capture the screen and
+    /// list window titles under capcap's Screen Recording grant. Stored in the
+    /// app's preference domain so an unbundled debug binary shares the value
+    /// with the installed app.
+    static var agentCommandsEnabled: Bool {
+        get {
+            CFPreferencesCopyAppValue("agentCommandsEnabled" as CFString, appPreferencesDomain) as? Bool ?? false
+        }
+        set {
+            CFPreferencesSetAppValue(
+                "agentCommandsEnabled" as CFString,
+                newValue ? kCFBooleanTrue : kCFBooleanFalse,
+                appPreferencesDomain
+            )
+            CFPreferencesAppSynchronize(appPreferencesDomain)
         }
     }
 

@@ -10,6 +10,8 @@
 "screenRecordingDescription" = "Необходимо для захвата содержимого экрана при создании снимков";
 "microphonePermission" = "Микрофон";
 "microphoneDescription" = "Опционально;нужно для записи голоса при записи экрана";
+"agentCommandsToggleLabel" = "Командная строка Agent";
+"agentCommandsToggleHint" = "Разрешить скриптам и агентам программирования снимать экран, читать заголовки окон и аннотировать изображения через capcap agent с разрешениями capcap";
 "launchApp" = "Запустить приложение";
 "launchAtLogin" = "Запускать при входе";
 "pinAcrossSpaces" = "Показывать закрепления на всех рабочих столах";
@@ -214,8 +216,8 @@
 "mergedLongScreenshot" = "Длинный снимок объединён";
 "autoScrollPermissionNeeded" = "Для захвата с прокруткой нужен Универсальный доступ — разрешите capcap в Системных настройках → Конфиденциальность и безопасность → Универсальный доступ";
 "cropLongScreenshotHint" = "Перетащите верхний/нижний край для обрезки — нажмите Enter или ✓";
-"scrollCaptureHint" = "Автопрокрутка · Пробел — вручную · Другая клавиша или Завершить — остановить";
-"scrollCaptureManualHint" = "Прокрутите вручную · Пробел — автоматически · Другая клавиша или Завершить — остановить";
+"scrollCaptureHint" = "Автопрокрутка · Пробел — вручную · Esc — отмена · Другая клавиша или Завершить — остановить";
+"scrollCaptureManualHint" = "Прокрутите вручную · Пробел — автоматически · Esc — отмена · Другая клавиша или Завершить — остановить";
 "scrollCaptureManualHintNoKeyboard" = "Прокрутите вручную и нажмите кнопку Завершить";
 "scrollCaptureFailed" = "Не удалось захватить область прокрутки, повторите попытку";
 "scrollCaptureIncomplete" = "Часть содержимого могла не попасть в снимок · Можно обрезать захваченную область";
@@ -280,6 +282,8 @@
 "tipRedo" = "Повторить";
 "tipMoveSelection" = "Переместить выделение";
 "tipScrollCapture" = "Длинный снимок";
+"tipCrop" = "Обрезать изображение";
+"imageCropHint" = "Перетащите углы или края для обрезки, затем нажмите Enter или галочку для подтверждения";
 "tipRotate" = "Поворот";
 "tipRotateLeft" = "Повернуть на 90° влево";
 "tipRotateRight" = "Повернуть на 90° вправо";
@@ -291,7 +295,7 @@
 "tipRecord" = "Запись";
 "tipCancel" = "Отмена";
 "tipConfirm" = "Копировать в буфер";
-"tipScrollCropConfirm" = "Сохранить и редактировать";
+"tipScrollCropConfirm" = "Подтвердить обрезку";
 "copyQRCodeContent" = "Скопировать содержимое QR-кода";
 
 /* Beautify */
@@ -494,17 +498,26 @@
 "uploadFieldPublicDomain" = "Публичный домен";
 "uploadFieldEndpointArea" = "Эндпоинт";
 "uploadFieldEndpointOptional" = "Необязательный эндпоинт";
+"uploadPresetLabel" = "Тип хостинга";
+"uploadPresetEasyImages" = "EasyImages";
+"uploadPresetOther" = "Другой хостинг изображений";
+"uploadFieldCustomSiteURL" = "URL сайта";
+"uploadFieldCustomToken" = "Токен";
+"uploadFieldCustomFormFields" = "Дополнительные поля формы";
+"uploadCustomOtherHint" = "Все поля можно сохранить пустыми, проверка выполняется при загрузке";
+"uploadCustomPresetHint" = "Введите URL сайта и токен, остальные параметры загрузки задаёт шаблон";
+"uploadTestUploadButton" = "Проверить загрузку";
 "uploadFieldCustomEndpoint" = "Адрес загрузки";
 "uploadFieldCustomFileField" = "Имя поля файла";
-"uploadFieldCustomHeadersOptional" = "Заголовки необязательно";
-"uploadFieldCustomResponsePathOptional" = "Путь URL необязательно";
+"uploadFieldCustomHeadersOptional" = "Заголовки";
+"uploadFieldCustomResponsePathOptional" = "Путь URL в ответе";
 "uploadFieldAccountId" = "ID аккаунта";
 "uploadTestImageFailed" = "Не удалось создать тестовое изображение";
 
 /* Upload — provider names */
 "providerTencentCOS" = "Tencent COS";
 "providerQiniuKodo" = "Qiniu Kodo";
-"providerCustomHTTP" = "Пользовательский HTTP хост";
+"providerCustomHTTP" = "Свой хостинг изображений";
 "providerAliyunOSS" = "Aliyun OSS";
 
 /* Upload — errors */
@@ -515,6 +528,8 @@
 "uploadCustomInvalidEndpoint" = "Укажите HTTPS или локальный HTTP адрес";
 "uploadCustomInvalidFileField" = "Имя поля файла содержит недопустимые символы";
 "uploadCustomInvalidHeader" = "Заголовки должны иметь формат Header: Value";
+"uploadCustomInvalidToken" = "Введите действительный токен без переносов строк";
+"uploadCustomInvalidFormFields" = "Используйте по одной паре key=value на строку, без кавычек и переносов строк в именах полей";
 "uploadCustomResponseURLMissing" = "В ответе не найден действительный URL изображения";
 "uploadErrUnexpectedResponsePrefix" = "Неожиданный ответ";
 "missingField" = "Отсутствует %@";

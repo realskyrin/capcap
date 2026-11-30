@@ -10,6 +10,8 @@
 "screenRecordingDescription" = "用于捕获屏幕内容进行截图";
 "microphonePermission" = "麦克风";
 "microphoneDescription" = "可选；用于在录屏时录制你的声音";
+"agentCommandsToggleLabel" = "Agent 命令行";
+"agentCommandsToggleHint" = "允许脚本和代码代理通过 capcap agent 借用 capcap 的权限截屏、读取窗口标题和标注图片";
 "launchApp" = "启动应用";
 "launchAtLogin" = "开机自动启动";
 "pinAcrossSpaces" = "贴图跨桌面显示";
@@ -214,8 +216,8 @@
 "mergedLongScreenshot" = "已合并长截图";
 "autoScrollPermissionNeeded" = "长截图需要辅助功能权限，请在系统设置 → 隐私与安全性 → 辅助功能中授权 capcap";
 "cropLongScreenshotHint" = "拖动上下边裁剪长图，回车或点对勾确认";
-"scrollCaptureHint" = "自动滚动中，空格切换手动，其他键或点击完成结束";
-"scrollCaptureManualHint" = "手动滚动页面，空格切换自动，其他键或点击完成结束";
+"scrollCaptureHint" = "自动滚动中，空格切换手动，Esc 取消，其他键或点击完成结束";
+"scrollCaptureManualHint" = "手动滚动页面，空格切换自动，Esc 取消，其他键或点击完成结束";
 "scrollCaptureManualHintNoKeyboard" = "手动滚动页面，点击完成结束";
 "scrollCaptureFailed" = "无法捕获滚动区域，请重试";
 "scrollCaptureIncomplete" = "部分内容可能未拼入，可裁剪已截取的部分";
@@ -280,6 +282,8 @@
 "tipRedo" = "恢复撤销";
 "tipMoveSelection" = "移动选区";
 "tipScrollCapture" = "长截图";
+"tipCrop" = "图片裁剪";
+"imageCropHint" = "拖动四角或边缘调整裁剪范围，按回车或点对勾确认";
 "tipRotate" = "旋转";
 "tipRotateLeft" = "向左旋转 90°";
 "tipRotateRight" = "向右旋转 90°";
@@ -291,7 +295,7 @@
 "tipRecord" = "录制";
 "tipCancel" = "取消";
 "tipConfirm" = "复制到剪贴板";
-"tipScrollCropConfirm" = "保存并编辑";
+"tipScrollCropConfirm" = "确认裁剪";
 "copyQRCodeContent" = "复制二维码内容";
 
 /* Beautify */
@@ -494,17 +498,26 @@
 "uploadFieldPublicDomain" = "外链域名";
 "uploadFieldEndpointArea" = "Endpoint 地域";
 "uploadFieldEndpointOptional" = "可选 Endpoint";
+"uploadPresetLabel" = "图床类型";
+"uploadPresetEasyImages" = "简单图床 EasyImages";
+"uploadPresetOther" = "其他图床";
+"uploadFieldCustomSiteURL" = "站点地址";
+"uploadFieldCustomToken" = "Token";
+"uploadFieldCustomFormFields" = "额外表单参数";
+"uploadCustomOtherHint" = "所有字段均可留空保存，上传时检查配置";
+"uploadCustomPresetHint" = "填写站点地址和 Token，上传参数由预设自动处理";
+"uploadTestUploadButton" = "测试上传";
 "uploadFieldCustomEndpoint" = "上传接口";
 "uploadFieldCustomFileField" = "文件字段名";
-"uploadFieldCustomHeadersOptional" = "请求头（可选）";
-"uploadFieldCustomResponsePathOptional" = "URL 路径（可选）";
+"uploadFieldCustomHeadersOptional" = "请求头";
+"uploadFieldCustomResponsePathOptional" = "返回 URL 路径";
 "uploadFieldAccountId" = "账户 ID";
 "uploadTestImageFailed" = "无法生成测试图片";
 
 /* Upload — provider names */
 "providerTencentCOS" = "腾讯云 COS";
 "providerQiniuKodo" = "七牛云 Kodo";
-"providerCustomHTTP" = "自定义 HTTP 图床";
+"providerCustomHTTP" = "自定义图床";
 "providerAliyunOSS" = "阿里云 OSS";
 
 /* Upload — errors */
@@ -515,6 +528,8 @@
 "uploadCustomInvalidEndpoint" = "请输入 HTTPS 接口或本机 HTTP 接口";
 "uploadCustomInvalidFileField" = "文件字段名包含非法字符";
 "uploadCustomInvalidHeader" = "请求头格式应为 Header: Value";
+"uploadCustomInvalidToken" = "请输入有效 Token，不能包含换行";
+"uploadCustomInvalidFormFields" = "额外表单参数应为每行一个 key=value，参数名不能包含引号或换行";
 "uploadCustomResponseURLMissing" = "响应中未找到有效图片 URL";
 "uploadErrUnexpectedResponsePrefix" = "响应异常";
 "missingField" = "缺少 %@";

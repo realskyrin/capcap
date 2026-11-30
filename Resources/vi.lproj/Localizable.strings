@@ -10,6 +10,8 @@
 "screenRecordingDescription" = "Cần để chụp nội dung màn hình";
 "microphonePermission" = "Mic";
 "microphoneDescription" = "Tùy chọn;cần để ghi âm giọng nói khi quay màn hình";
+"agentCommandsToggleLabel" = "Dòng lệnh Agent";
+"agentCommandsToggleHint" = "Cho phép script và agent lập trình chụp màn hình, đọc tiêu đề cửa sổ và chú thích ảnh qua capcap agent bằng quyền của capcap";
 "launchApp" = "Mở ứng dụng";
 "launchAtLogin" = "Mở khi đăng nhập";
 "pinAcrossSpaces" = "Hiển thị ghim trên mọi màn hình nền";
@@ -214,8 +216,8 @@
 "mergedLongScreenshot" = "Đã ghép ảnh chụp dài";
 "autoScrollPermissionNeeded" = "Chụp cuộn cần quyền Trợ năng — hãy cấp quyền cho capcap trong Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Trợ năng";
 "cropLongScreenshotHint" = "Kéo cạnh trên/dưới để cắt — nhấn Enter hoặc bấm ✓";
-"scrollCaptureHint" = "Đang cuộn tự động · Phím cách để chuyển sang thủ công · Phím khác hoặc Hoàn tất để kết thúc";
-"scrollCaptureManualHint" = "Cuộn thủ công · Phím cách để cuộn tự động · Phím khác hoặc Hoàn tất để kết thúc";
+"scrollCaptureHint" = "Đang cuộn tự động · Phím cách để chuyển sang thủ công · Esc để hủy · Phím khác hoặc Hoàn tất để kết thúc";
+"scrollCaptureManualHint" = "Cuộn thủ công · Phím cách để cuộn tự động · Esc để hủy · Phím khác hoặc Hoàn tất để kết thúc";
 "scrollCaptureManualHintNoKeyboard" = "Cuộn trang thủ công, rồi bấm Hoàn tất để kết thúc";
 "scrollCaptureFailed" = "Không thể chụp vùng cuộn, vui lòng thử lại";
 "scrollCaptureIncomplete" = "Ảnh có thể thiếu một phần nội dung · Bạn có thể cắt phần đã chụp";
@@ -280,6 +282,8 @@
 "tipRedo" = "Làm lại";
 "tipMoveSelection" = "Di chuyển vùng chọn";
 "tipScrollCapture" = "Chụp cuộn";
+"tipCrop" = "Cắt ảnh";
+"imageCropHint" = "Kéo góc hoặc cạnh để chỉnh vùng cắt, rồi nhấn Enter hoặc bấm dấu tích để xác nhận";
 "tipRotate" = "Xoay";
 "tipRotateLeft" = "Xoay trái 90°";
 "tipRotateRight" = "Xoay phải 90°";
@@ -291,7 +295,7 @@
 "tipRecord" = "Ghi màn hình";
 "tipCancel" = "Hủy";
 "tipConfirm" = "Sao chép vào clipboard";
-"tipScrollCropConfirm" = "Lưu và chỉnh sửa";
+"tipScrollCropConfirm" = "Xác nhận cắt";
 "copyQRCodeContent" = "Sao chép nội dung mã QR";
 
 /* Beautify */
@@ -494,17 +498,26 @@
 "uploadFieldPublicDomain" = "Tên miền công khai";
 "uploadFieldEndpointArea" = "Endpoint";
 "uploadFieldEndpointOptional" = "Endpoint tùy chọn";
+"uploadPresetLabel" = "Loại host ảnh";
+"uploadPresetEasyImages" = "EasyImages";
+"uploadPresetOther" = "Host ảnh khác";
+"uploadFieldCustomSiteURL" = "URL trang web";
+"uploadFieldCustomToken" = "Token";
+"uploadFieldCustomFormFields" = "Trường biểu mẫu bổ sung";
+"uploadCustomOtherHint" = "Có thể lưu mọi trường trống và kiểm tra cấu hình khi tải lên";
+"uploadCustomPresetHint" = "Nhập URL trang web và token, cấu hình đặt sẵn sẽ xử lý các tham số tải lên";
+"uploadTestUploadButton" = "Thử tải lên";
 "uploadFieldCustomEndpoint" = "Endpoint tải lên";
 "uploadFieldCustomFileField" = "Tên trường tệp";
-"uploadFieldCustomHeadersOptional" = "Header tùy chọn";
-"uploadFieldCustomResponsePathOptional" = "Đường dẫn URL tùy chọn";
+"uploadFieldCustomHeadersOptional" = "Header";
+"uploadFieldCustomResponsePathOptional" = "Đường dẫn URL phản hồi";
 "uploadFieldAccountId" = "ID tài khoản";
 "uploadTestImageFailed" = "Không thể tạo ảnh thử nghiệm";
 
 /* Upload — provider names */
 "providerTencentCOS" = "Tencent COS";
 "providerQiniuKodo" = "Qiniu Kodo";
-"providerCustomHTTP" = "Host HTTP tùy chỉnh";
+"providerCustomHTTP" = "Host ảnh tùy chỉnh";
 "providerAliyunOSS" = "Aliyun OSS";
 
 /* Upload — errors */
@@ -515,6 +528,8 @@
 "uploadCustomInvalidEndpoint" = "Dùng endpoint HTTPS hoặc HTTP cục bộ";
 "uploadCustomInvalidFileField" = "Tên trường tệp chứa ký tự không hợp lệ";
 "uploadCustomInvalidHeader" = "Header phải có dạng Header: Value";
+"uploadCustomInvalidToken" = "Nhập token hợp lệ không chứa ký tự xuống dòng";
+"uploadCustomInvalidFormFields" = "Mỗi dòng dùng một key=value, tên trường không được chứa dấu ngoặc kép hoặc ký tự xuống dòng";
 "uploadCustomResponseURLMissing" = "Không tìm thấy URL ảnh hợp lệ trong phản hồi";
 "uploadErrUnexpectedResponsePrefix" = "Phản hồi không mong đợi";
 "missingField" = "Thiếu %@";

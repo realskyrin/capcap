@@ -16,7 +16,10 @@ struct ScrollCaptureKeyState {
     }
 
     mutating func isFinishKey(_ event: NSEvent) -> Bool {
-        if event.type == .keyDown { return !Self.isModeSwitchKey(event) }
+        // Escape 取消整次截图，空格切换模式，两者都不能触发完成拼接
+        if event.type == .keyDown {
+            return Int(event.keyCode) != kVK_Escape && !Self.isModeSwitchKey(event)
+        }
         guard event.type == .flagsChanged else { return false }
         let current = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         defer { modifiers = current }
