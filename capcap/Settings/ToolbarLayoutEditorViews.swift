@@ -571,15 +571,14 @@ final class ToolbarLayoutPreviewView: NSView {
     private let miniPad: CGFloat = 6
     private let minimumHeight: CGFloat = 188
     private let minimumSelectionHeight: CGFloat = 116
-    private let maximumSidePreviewItems = ToolbarLayout.default.side.count
     private let topInset: CGFloat = 22
     private let previewMargin: CGFloat = 14
     private let emptyPrimaryBottomInset: CGFloat = 20
 
     var preferredHeight: CGFloat {
         let sideRun = layout.side.isEmpty ? 0 : capsuleRun(layout.side.count)
-        let sideCap = capsuleRun(maximumSidePreviewItems)
-        let contentHeight = max(minimumSelectionHeight, min(sideRun, sideCap))
+        // 按侧栏全部按钮撑高预览，避免工具增加后在预览内部滚动。
+        let contentHeight = max(minimumSelectionHeight, sideRun)
         return max(minimumHeight, bottomInset + topInset + contentHeight)
     }
 
