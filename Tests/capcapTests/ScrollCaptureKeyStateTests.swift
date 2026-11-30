@@ -6,7 +6,7 @@ import XCTest
 final class ScrollCaptureKeyStateTests: XCTestCase {
     func testLetterAndReturnFinishCapture() throws {
         var state = ScrollCaptureKeyState()
-        for keyCode in [kVK_ANSI_A, kVK_Return, kVK_Space] {
+        for keyCode in [kVK_ANSI_A, kVK_Return] {
             XCTAssertTrue(state.isFinishKey(try event(type: .keyDown, keyCode: keyCode)))
         }
     }
@@ -41,6 +41,29 @@ final class ScrollCaptureKeyStateTests: XCTestCase {
     func testKeyReleaseIsNotAnotherFinishRequest() throws {
         var state = ScrollCaptureKeyState()
         XCTAssertFalse(state.isFinishKey(try event(type: .keyUp, keyCode: kVK_ANSI_A)))
+    }
+
+    func testSpaceIsReservedForSwitchingInBothDirections() throws {
+        var state = ScrollCaptureKeyState()
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            let space = try event(type: type, keyCode: kVK_Space)
+            XCTAssertTrue(ScrollCaptureKeyState.isModeSwitchKey(space))
+            XCTAssertFalse(state.isFinishKey(space))
+        }
+    }
+
+    func testCapsLockDoesNotChangeTheSpaceShortcut() throws {
+        let space = try event(type: .keyDown, keyCode: kVK_Space, flags: .capsLock)
+        XCTAssertTrue(ScrollCaptureKeyState.isModeSwitchKey(space))
+    }
+
+    func testModifiedSpaceKeepsTheExistingFinishBehavior() throws {
+        var state = ScrollCaptureKeyState()
+        for modifier in [NSEvent.ModifierFlags.shift, .control, .option, .command] {
+            let space = try event(type: .keyDown, keyCode: kVK_Space, flags: modifier)
+            XCTAssertFalse(ScrollCaptureKeyState.isModeSwitchKey(space))
+            XCTAssertTrue(state.isFinishKey(space))
+        }
     }
 
     private func event(type: NSEvent.EventType, keyCode: Int,
