@@ -2155,7 +2155,8 @@ extension OverlayWindowController: SelectionViewDelegate {
         editController?.updateLayout(
             selectionRect: screenRect,
             selectionViewRect: rect,
-            captureRect: cgRect
+            captureRect: cgRect,
+            isContinuous: true
         )
     }
 

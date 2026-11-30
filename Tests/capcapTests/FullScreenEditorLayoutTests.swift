@@ -113,7 +113,7 @@ final class FullScreenEditorLayoutTests: XCTestCase {
             scroll.contentView.scroll(to: middleOrigin)
             scroll.reflectScrolledClipView(scroll.contentView)
             let originBeforeCrop = scroll.contentView.bounds.origin
-            let cropButton = try XCTUnwrap(toolbars.flatMap(\.subviews).compactMap { $0 as? ToolButton }.first {
+            let cropButton = try XCTUnwrap(toolbars.flatMap { toolButtons(in: $0) }.first {
                 $0.hoverTip == L10n.tipCrop
             })
             cropButton.performClick(nil)
@@ -207,7 +207,7 @@ final class FullScreenEditorLayoutTests: XCTestCase {
             let expectedCrop = cropView.cropRect
             XCTAssertLessThan(expectedCrop.width, image.size.width)
             XCTAssertLessThan(expectedCrop.height, image.size.height)
-            let confirm = try XCTUnwrap(host.subviews.flatMap(\.subviews).compactMap { $0 as? ToolButton }.first {
+            let confirm = try XCTUnwrap(toolButtons(in: host).first {
                 $0.hoverTip == L10n.tipScrollCropConfirm
             })
             confirm.performClick(nil)
@@ -291,6 +291,12 @@ final class FullScreenEditorLayoutTests: XCTestCase {
             in: bounds, primaryToolbarHeight: 44, sideToolbarWidth: 0
         )
         XCTAssertEqual(withoutSideToolbar.maxX, bounds.maxX - 16)
+    }
+
+    private func toolButtons(in view: NSView) -> [ToolButton] {
+        // 工具栏按钮位于滚动内容中，不能依赖固定的视图嵌套层数。
+        if let button = view as? ToolButton { return [button] }
+        return view.subviews.flatMap { toolButtons(in: $0) }
     }
 
     func testLongImageFitsWidthAndKeepsScrollableHeight() {
