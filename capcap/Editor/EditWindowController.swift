@@ -24,6 +24,165 @@ struct ScrollCaptureKeyState {
 enum EditorToolbarPlacement {
     private static let edgeMargin: CGFloat = 8
 
+    static func pairedToolbarRects(
+        referenceRect: NSRect,
+        in bounds: NSRect,
+        primarySize: NSSize,
+        sideSize: NSSize,
+        topSafeInset: CGFloat
+    ) -> (primary: NSRect, side: NSRect)? {
+        let safe = NSRect(x: bounds.minX + edgeMargin, y: bounds.minY + edgeMargin,
+                          width: bounds.width - edgeMargin * 2,
+                          height: bounds.height - edgeMargin * 2 - max(0, topSafeInset))
+        let width = primarySize.width + edgeMargin + sideSize.width
+        let height = primarySize.height + edgeMargin + sideSize.height
+        guard width <= safe.width, max(primarySize.height, sideSize.height) <= safe.height else { return nil }
+        let protectedSelection = referenceRect.insetBy(dx: -edgeMargin, dy: -edgeMargin)
+        var anchored: (primary: NSRect, side: NSRect)?
+        var bestScore: (CGFloat, CGFloat, CGFloat) = (.infinity, .infinity, .infinity)
+
+        // 先锁定贴着选区的竖栏，横栏放不下时翻到竖栏另一侧，而不是把竖栏一起推远
+        for rightSide in [true, false] {
+            let sideX = rightSide ? referenceRect.maxX + edgeMargin
+                : referenceRect.minX - edgeMargin - sideSize.width
+            guard sideX >= safe.minX, sideX + sideSize.width <= safe.maxX else { continue }
+            let towardSelectionX = rightSide ? sideX - edgeMargin - primarySize.width
+                : sideX + sideSize.width + edgeMargin
+            let awayFromSelectionX = rightSide ? sideX + sideSize.width + edgeMargin
+                : sideX - edgeMargin - primarySize.width
+            for (primaryX, alignsEnds) in [(towardSelectionX, false), (awayFromSelectionX, true)] {
+                guard primaryX >= safe.minX, primaryX + primarySize.width <= safe.maxX else { continue }
+                for below in [true, false] {
+                    // 横栏在选区外侧时可与竖栏端部平齐，不能因底边空间不足跳到竖栏远端
+                    let primaryOffsetY = alignsEnds
+                        ? (below ? 0 : sideSize.height - primarySize.height)
+                        : (below ? -edgeMargin - primarySize.height : sideSize.height + edgeMargin)
+                    let minimumY = safe.minY - min(0, primaryOffsetY)
+                    let maximumY = safe.maxY - max(sideSize.height, primaryOffsetY + primarySize.height)
+                    guard minimumY <= maximumY else { continue }
+                    let preferredY = below ? referenceRect.minY : referenceRect.maxY - sideSize.height
+                    let sideY = max(minimumY, min(preferredY, maximumY))
+                    let side = NSRect(origin: NSPoint(x: sideX, y: sideY), size: sideSize)
+                    let primary = NSRect(
+                        origin: NSPoint(x: primaryX, y: sideY + primaryOffsetY),
+                        size: primarySize
+                    )
+                    guard !primary.intersects(protectedSelection), !side.intersects(protectedSelection) else { continue }
+                    let verticalGap = max(0, referenceRect.minY - side.maxY, side.minY - referenceRect.maxY)
+                    let primaryGap = max(0, referenceRect.minY - primary.maxY,
+                                         primary.minY - referenceRect.maxY) - edgeMargin
+                    // 左右一起比较，避免右侧虽能放竖栏，却把横栏挂到远离小选区的顶端
+                    let score = (verticalGap, max(0, primaryGap), abs(sideY - preferredY))
+                    if score < bestScore {
+                        anchored = (primary, side)
+                        bestScore = score
+                    }
+                }
+            }
+        }
+        if let anchored { return anchored }
+
+        guard height <= safe.height else { return nil }
+        var best: (primary: NSRect, side: NSRect)?
+        var leastMovement = CGFloat.infinity
+
+        // 保持同一个 L 型拐角，但选区及其边缘留白是硬约束，不能靠覆盖选区容纳工具栏
+        for below in [true, false] {
+            for right in [true, false] {
+                let preferredX = right ? referenceRect.maxX - primarySize.width
+                    : referenceRect.minX - edgeMargin - sideSize.width
+                let preferredY = below ? referenceRect.minY - edgeMargin - primarySize.height
+                    : referenceRect.maxY - sideSize.height
+                let primary = NSRect(
+                    origin: NSPoint(x: right ? 0 : sideSize.width + edgeMargin,
+                                    y: below ? 0 : sideSize.height + edgeMargin),
+                    size: primarySize
+                )
+                let side = NSRect(
+                    origin: NSPoint(x: right ? primarySize.width + edgeMargin : 0,
+                                    y: below ? primarySize.height + edgeMargin : 0),
+                    size: sideSize
+                )
+                let components = [primary, side]
+                let xs = [preferredX, safe.minX, safe.maxX - width] + components.flatMap {
+                    [protectedSelection.minX - $0.maxX, protectedSelection.maxX - $0.minX]
+                }
+                let ys = [preferredY, safe.minY, safe.maxY - height] + components.flatMap {
+                    [protectedSelection.minY - $0.maxY, protectedSelection.maxY - $0.minY]
+                }
+                for x in xs {
+                    for y in ys {
+                        let primaryFrame = primary.offsetBy(dx: x, dy: y)
+                        let sideFrame = side.offsetBy(dx: x, dy: y)
+                        guard safe.contains(primaryFrame), safe.contains(sideFrame),
+                              !primaryFrame.intersects(protectedSelection),
+                              !sideFrame.intersects(protectedSelection) else { continue }
+                        let movement = abs(x - preferredX) + abs(y - preferredY)
+                        guard movement < leastMovement else { continue }
+                        best = (primaryFrame, sideFrame)
+                        leastMovement = movement
+                    }
+                }
+            }
+        }
+        return best
+    }
+
+    static func fittedToolbarPreview(
+        selectionSize: NSSize, padding: NSEdgeInsets, in bounds: NSRect,
+        primarySize: NSSize, sideSize: NSSize, topSafeInset: CGFloat
+    ) -> (selection: NSRect, scale: CGFloat, primary: NSRect, side: NSRect)? {
+        let safe = NSRect(x: bounds.minX + edgeMargin, y: bounds.minY + edgeMargin,
+                          width: bounds.width - edgeMargin * 2,
+                          height: bounds.height - edgeMargin * 2 - max(0, topSafeInset))
+        // 底部为属性栏留白，预览、主栏和侧栏分占独立区域，原始截图尺寸不参与修改
+        let propertiesHeight: CGFloat = 108
+        let area = NSRect(x: safe.minX, y: safe.minY + propertiesHeight + primarySize.height + edgeMargin,
+                          width: safe.width - sideSize.width - edgeMargin,
+                          height: safe.height - propertiesHeight - primarySize.height - edgeMargin)
+        guard selectionSize.width > 0, selectionSize.height > 0,
+              area.width >= primarySize.width, area.height >= sideSize.height else { return nil }
+        let scale = min(1, (area.width - padding.left - padding.right) / selectionSize.width,
+                        (area.height - padding.top - padding.bottom) / selectionSize.height)
+        guard scale > 0 else { return nil }
+        let outerSize = NSSize(width: selectionSize.width * scale + padding.left + padding.right,
+                               height: selectionSize.height * scale + padding.top + padding.bottom)
+        let outer = NSRect(x: area.maxX - outerSize.width, y: area.minY,
+                           width: outerSize.width, height: outerSize.height)
+        return (
+            NSRect(x: outer.minX + padding.left, y: outer.minY + padding.bottom,
+                   width: selectionSize.width * scale, height: selectionSize.height * scale),
+            scale,
+            NSRect(x: outer.maxX - primarySize.width, y: outer.minY - edgeMargin - primarySize.height,
+                   width: primarySize.width, height: primarySize.height),
+            NSRect(x: outer.maxX + edgeMargin, y: outer.minY,
+                   width: sideSize.width, height: sideSize.height)
+        )
+    }
+
+    static func propertyToolbarRect(
+        size: NSSize, anchor: NSRect, in bounds: NSRect, offset: CGFloat,
+        avoiding obstacles: [NSRect]
+    ) -> NSRect? {
+        let safe = bounds.insetBy(dx: edgeMargin, dy: edgeMargin)
+        guard size.width <= safe.width, size.height <= safe.height else { return nil }
+        let x = max(safe.minX, min(anchor.midX - size.width / 2, safe.maxX - size.width))
+        let blocked = obstacles.map { $0.insetBy(dx: -4, dy: -4) }
+        // 小选区只挡住属性栏中间时，先向两侧空白避让，不能因此移动或缩放截图
+        let xs = ([x, safe.minX, safe.maxX - size.width] + blocked.flatMap {
+            [$0.minX - size.width, $0.maxX]
+        }).sorted { abs($0 - x) < abs($1 - x) }
+        for y in [anchor.minY - size.height - 4 - offset, anchor.maxY + 4 + offset] {
+            if let frame = xs.map({ NSRect(x: $0, y: y, width: size.width, height: size.height) })
+                .first(where: { candidate in
+                    safe.contains(candidate) && !blocked.contains { candidate.intersects($0) }
+                }) {
+                return frame
+            }
+        }
+        return nil
+    }
+
     static func primaryToolbarRect(
         referenceRect: NSRect,
         in bounds: NSRect,
@@ -188,12 +347,17 @@ class EditWindowController {
     private var canvasScrollView: EditorScrollView?
     private var fullScreenBackgroundView: NSView?
     private var selectionChromeOverlay: SelectionChromeOverlay?
+    private var toolbarPreviewRect: NSRect?
+    private var toolbarPreviewBaseScale: CGFloat?
+    private var moveSelectionPreviewScale: CGFloat = 1
     private weak var hostSelectionView: SelectionView?
     private var toolbarView: ToolbarView?
     /// Optional vertical toolbar on the left/right of the selection. Created
     /// only when the user has assigned tools to it in settings.
     private var sideToolbarView: ToolbarView?
-    private var subToolbarView: NSView?
+    private var subToolbarView: NSView? {
+        didSet { repositionFloatingChrome() }
+    }
     private var qrCodeOverlayView: QRCodeChoiceOverlayView?
     private var qrCodeDetectionGeneration = 0
     private var captureRect: CGRect
@@ -204,7 +368,9 @@ class EditWindowController {
     private let onRecordingSelection: ((NSRect, NSScreen) -> Void)?
     private let onRequestFocusReturn: (() -> Void)?
     private var activeTool: EditTool = .none
-    private var beautifySubToolbarView: BeautifySubToolbar?
+    private var beautifySubToolbarView: BeautifySubToolbar? {
+        didSet { repositionFloatingChrome() }
+    }
     private var isBeautifyActive: Bool = false
     private var currentBeautifyPreset: BeautifyPreset?
     private var currentBeautifyShadowSize: CGFloat = CGFloat(Defaults.lastBeautifyShadowSize)
@@ -306,6 +472,7 @@ class EditWindowController {
         let captureRect: CGRect
         let selectionAdjustmentBounds: NSRect?
         var windowCapturePreparation: WindowCapturePreparation? = nil
+        var toolbarPreviewBaseScale: CGFloat? = nil
     }
 
     struct BeautifyState {
@@ -422,7 +589,7 @@ class EditWindowController {
             windowBaseImage = image
             canvasView.windowBaseImage = image
         }
-        if isBeautifyActive, canvasView.previewImage == nil {
+        if (isBeautifyActive || toolbarPreviewRect != nil), canvasView.previewImage == nil {
             canvasView.externalBaseImage = effectiveOverrideBaseImage ?? image
         }
         canvasView.needsDisplay = true
@@ -519,7 +686,6 @@ class EditWindowController {
         if !layout.primary.isEmpty {
             let tv = ToolbarView(items: layout.primary, orientation: .horizontal)
             wireToolbarCallbacks(tv)
-            tv.frame = toolbarRect(in: hostSelectionView.bounds, size: tv.preferredSize)
             styleFloatingHUD(tv)
             self.toolbarView = tv
             hostSelectionView.addSubview(tv)
@@ -528,16 +694,12 @@ class EditWindowController {
         if !layout.side.isEmpty {
             let sv = ToolbarView(items: layout.side, orientation: .vertical)
             wireToolbarCallbacks(sv)
-            sv.frame = sideToolbarRect(
-                in: hostSelectionView.bounds,
-                size: sv.preferredSize,
-                avoiding: toolbarView?.frame
-            )
             styleFloatingHUD(sv)
             self.sideToolbarView = sv
             hostSelectionView.addSubview(sv)
         }
 
+        positionToolbars(in: hostSelectionView.bounds)
         updateCaptureActionAvailability()
     }
 
@@ -704,6 +866,7 @@ class EditWindowController {
     }
 
     func updateLayout(selectionRect: NSRect, selectionViewRect: NSRect, captureRect: CGRect) {
+        resetToolbarPreview()
         dismissQRCodeOverlay()
         if !isWindowCapture, overrideBaseImage == nil {
             detachWindowCapturePreparation()
@@ -1406,19 +1569,7 @@ class EditWindowController {
         // mouse coordinates, feeding a new value back into the layout again.
         guard !isAdjustingBeautifyShadowSize else { return }
         guard let hostSelectionView else { return }
-        if let toolbarView {
-            toolbarView.frame = toolbarRect(
-                in: hostSelectionView.bounds,
-                size: toolbarView.preferredSize
-            )
-        }
-        if let sideToolbarView {
-            sideToolbarView.frame = sideToolbarRect(
-                in: hostSelectionView.bounds,
-                size: sideToolbarView.preferredSize,
-                avoiding: toolbarView?.frame
-            )
-        }
+        positionToolbars(in: hostSelectionView.bounds)
         updateSubToolbarPosition()
         if isBeautifyActive,
            let toolbarFrame = subToolbarAnchorFrame,
@@ -1437,7 +1588,7 @@ class EditWindowController {
         let isVisible = shouldShowSelectionChrome
         selectionChromeOverlay?.isHidden = !isVisible
         selectionChromeOverlay?.update(
-            rect: selectionViewRect,
+            rect: toolbarPreviewRect ?? selectionViewRect,
             active: isVisible
         )
     }
@@ -1453,13 +1604,15 @@ class EditWindowController {
         guard !isFullScreenImageEditor else { return }
         canvasView?.commitActiveTextEditing()
         moveSelectionStartRect = hostSelectionView?.currentSelectionRect ?? .zero
+        moveSelectionPreviewScale = toolbarPreviewRect.map { $0.width / max(1, selectionViewRect.width) } ?? 1
     }
 
     private func handleMoveSelectionDrag(delta: CGSize) {
         guard !isFullScreenImageEditor else { return }
         guard let moveSelectionStartRect else { return }
         hostSelectionView?.moveByExternalDrag(
-            deltaFromOriginal: delta,
+            deltaFromOriginal: CGSize(width: delta.width / moveSelectionPreviewScale,
+                                      height: delta.height / moveSelectionPreviewScale),
             originalRect: moveSelectionStartRect
         )
     }
@@ -1509,6 +1662,7 @@ class EditWindowController {
     }
 
     private func layoutRotatedImage() {
+        resetToolbarPreview()
         if isFullScreenImageEditor {
             layoutFullScreenImageEditor()
             return
@@ -1576,6 +1730,7 @@ class EditWindowController {
 
     /// 全屏布局只改变呈现比例，底图和标注仍保留原始逻辑坐标
     private func layoutFullScreenImageEditor(preservingScrollOrigin scrollOrigin: NSPoint? = nil) {
+        resetToolbarPreview()
         guard let canvasView, let image = canvasView.previewImage,
               let hostSelectionView, let hostWindow = hostSelectionView.window,
               let scrollView = canvasScrollView, let container = beautifyContainerView else { return }
@@ -1871,6 +2026,7 @@ class EditWindowController {
     }
 
     private func updateCanvasFrameForBeautify(preservingScrollOrigin scrollOrigin: NSPoint? = nil) {
+        resetToolbarPreview()
         if isFullScreenImageEditor {
             layoutFullScreenImageEditor(preservingScrollOrigin: scrollOrigin)
             return
@@ -1944,6 +2100,7 @@ class EditWindowController {
     /// symmetry; it isn't read here.
     private func outerVisualRect(in bounds: NSRect) -> NSRect {
         _ = bounds
+        let selectionViewRect = toolbarPreviewRect ?? self.selectionViewRect
         guard isBeautifyActive, let container = beautifyContainerView else {
             return selectionViewRect
         }
@@ -2024,6 +2181,8 @@ class EditWindowController {
                 return
             }
         }
+
+        resetToolbarPreview()
 
         isScrollCapturing = true
         scrollCaptureSessionID = UUID()
@@ -2230,6 +2389,7 @@ class EditWindowController {
 
         guard let stitchedImage else {
             toolbars.forEach { $0.isHidden = false }
+            repositionFloatingChrome()
             bringEditorToFront()
             ToastWindow.show(message: L10n.scrollCaptureFailed, on: screen)
             return
@@ -3077,6 +3237,7 @@ class EditWindowController {
     }
 
     func tearDown() {
+        resetToolbarPreview()
         finishBeautifyShadowSizeAdjustment(repositionChrome: false)
         detachWindowCapturePreparation()
         pendingWindowCaptureAction = nil
@@ -3160,11 +3321,13 @@ class EditWindowController {
             selectionViewRect: selectionViewRect,
             captureRect: captureRect,
             selectionAdjustmentBounds: hostSelectionView?.selectionAdjustmentBounds,
-            windowCapturePreparation: windowCapturePreparation
+            windowCapturePreparation: windowCapturePreparation,
+            toolbarPreviewBaseScale: toolbarPreviewBaseScale
         )
     }
 
     func restoreState(_ state: RestorableState) {
+        resetToolbarPreview()
         overrideBaseImage = state.overrideBaseImage
         overrideBaseImageCropRect = state.overrideBaseImageCropRect
         croppedOverrideBaseImage = state.overrideBaseImage
@@ -3192,6 +3355,7 @@ class EditWindowController {
             deactivateBeautify()
         }
         canvasView?.restoreState(state.canvasState)
+        if let scale = state.toolbarPreviewBaseScale { canvasView?.setPresentationScale(scale) }
         // 美化切换可能按旧长图重新布局，最后还原目标会话的几何再决定呈现方式
         selectionRect = state.selectionRect
         selectionViewRect = state.selectionViewRect
@@ -3356,15 +3520,91 @@ class EditWindowController {
         )
     }
 
-    /// Frame for the vertical side toolbar. Prefers the right of the
-    /// selection, flips to the left when there's no room, and aligns its
-    /// bottom edge with the selection.
-    ///
-    /// `avoiding` is the primary toolbar's frame, when it exists. The two
-    /// bars are positioned independently against their own preferred
-    /// anchors, so for a small selection near a screen edge the side
-    /// toolbar can dip into the horizontal bar's row. When that happens we
-    /// slide the side toolbar clear of the primary toolbar's band.
+    private func positionToolbars(in bounds: NSRect) {
+        resetToolbarPreview()
+        guard !isScrollCaptureBusy else { return }
+        if !isFullScreenImageEditor, let toolbarView, let sideToolbarView {
+            let reference = outerVisualRect(in: bounds)
+            if let frames = EditorToolbarPlacement.pairedToolbarRects(
+                referenceRect: reference, in: bounds,
+                primarySize: toolbarView.preferredSize, sideSize: sideToolbarView.preferredSize,
+                topSafeInset: screen.safeAreaInsets.top
+            ), propertyToolbarsFit(primary: frames.primary, side: frames.side, reference: reference, in: bounds) {
+                toolbarView.frame = frames.primary
+                sideToolbarView.frame = frames.side
+            } else if let canvasView, let container = beautifyContainerView,
+                      let preview = EditorToolbarPlacement.fittedToolbarPreview(
+                        selectionSize: selectionViewRect.size, padding: container.contentPadding, in: bounds,
+                        primarySize: toolbarView.preferredSize, sideSize: sideToolbarView.preferredSize,
+                        topSafeInset: screen.safeAreaInsets.top
+                      ) {
+                toolbarPreviewBaseScale = canvasView.presentationScale
+                toolbarPreviewRect = preview.selection
+                // 只缩放画布呈现，捕获矩形、底图像素和标注逻辑坐标保持原样
+                if !isBeautifyActive {
+                    canvasView.externalBaseImage = windowShapedBaseImage(from: canvasView.resolveBaseImageForEditing())
+                }
+                canvasView.setPresentationScale(canvasView.presentationScale * preview.scale)
+                container.canvasSizeDidChange()
+                canvasScrollView?.frame = NSRect(
+                    x: preview.selection.minX - container.contentPadding.left,
+                    y: preview.selection.minY - container.contentPadding.bottom,
+                    width: preview.selection.width + container.contentPadding.left + container.contentPadding.right,
+                    height: preview.selection.height + container.contentPadding.top + container.contentPadding.bottom
+                )
+                hostSelectionView?.selectionPresentationRect = preview.selection
+                toolbarView.frame = preview.primary
+                sideToolbarView.frame = preview.side
+            } else {
+                // 工具栏本身大于屏幕时也不能退回遮挡选区的布局
+                toolbarView.isHidden = true
+                sideToolbarView.isHidden = true
+                return
+            }
+            toolbarView.isHidden = false
+            sideToolbarView.isHidden = false
+        } else {
+            // 单栏配置和全屏图片编辑继续使用各自的固定布局
+            if let toolbarView {
+                toolbarView.frame = toolbarRect(in: bounds, size: toolbarView.preferredSize)
+            }
+            if let sideToolbarView {
+                sideToolbarView.frame = sideToolbarRect(
+                    in: bounds, size: sideToolbarView.preferredSize, avoiding: toolbarView?.frame
+                )
+            }
+        }
+    }
+
+    private func propertyToolbarsFit(primary: NSRect, side: NSRect, reference: NSRect, in bounds: NSRect) -> Bool {
+        var obstacles = [reference, side]
+        let properties: [(NSView?, CGFloat)] = [
+            (beautifySubToolbarView, 0), (subToolbarView, isBeautifyActive ? 40 : 0)
+        ]
+        for (view, offset) in properties {
+            guard let view else { continue }
+            guard let frame = EditorToolbarPlacement.propertyToolbarRect(
+                size: view.frame.size, anchor: primary, in: bounds, offset: offset, avoiding: obstacles
+            ) else { return false }
+            obstacles.append(frame)
+        }
+        return true
+    }
+
+    private func resetToolbarPreview() {
+        guard let scale = toolbarPreviewBaseScale else { return }
+        toolbarPreviewBaseScale = nil
+        toolbarPreviewRect = nil
+        hostSelectionView?.selectionPresentationRect = nil
+        canvasView?.setPresentationScale(scale)
+        if !isBeautifyActive { canvasView?.externalBaseImage = nil }
+        beautifyContainerView?.canvasSizeDidChange()
+        if let hostSelectionView {
+            canvasScrollView?.frame = isBeautifyActive ? outerVisualRect(in: hostSelectionView.bounds) : selectionViewRect
+        }
+    }
+
+    /// 单独显示的侧栏沿选区右侧定位；全屏图片编辑使用固定的工作区侧栏
     private func sideToolbarRect(
         in bounds: NSRect,
         size: NSSize,
@@ -3398,15 +3638,16 @@ class EditWindowController {
                 width: width, height: height
             )
         }
-        let margin: CGFloat = 8
-        let x = clampedX(toolbarFrame.midX - width / 2, width: width, in: bounds, margin: margin)
-        var y = toolbarFrame.minY - height - 4 - offset
-        if y < margin {
-            y = min(toolbarFrame.maxY + 4 + offset, bounds.maxY - height - margin)
+        let reference = outerVisualRect(in: bounds)
+        if let rect = EditorToolbarPlacement.propertyToolbarRect(
+            size: NSSize(width: width, height: height), anchor: toolbarFrame,
+            in: bounds, offset: offset, avoiding: [reference] + (sideToolbarView.map { [$0.frame] } ?? [])
+        ) {
+            return rect
         }
-        y = max(margin, min(bounds.maxY - height - margin, y))
-
-        return NSRect(x: x, y: y, width: width, height: height)
+        // 极端宽副栏放不下时仍留在选区外，不再以压住预览作为回退
+        return NSRect(x: clampedX(toolbarFrame.midX - width / 2, width: width, in: bounds, margin: 8),
+                      y: reference.minY - height - 8, width: width, height: height)
     }
 
     private func clampedX(_ proposedX: CGFloat, width: CGFloat, in bounds: NSRect, margin: CGFloat) -> CGFloat {
@@ -6897,6 +7138,7 @@ final class SelectionChromeOverlay: NSView {
 
     private var dragHandle: SelectionView.HandlePosition?
     private var dragOriginalRect: NSRect = .zero
+    private var dragOriginalPresentationRect: NSRect = .zero
 
     override var isFlipped: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -6954,7 +7196,8 @@ final class SelectionChromeOverlay: NSView {
             hitSize: handleHitSize
         ) else { return }
         dragHandle = handle
-        dragOriginalRect = selectionRectInView
+        dragOriginalRect = selectionView?.currentSelectionRect ?? selectionRectInView
+        dragOriginalPresentationRect = selectionRectInView
         SelectionView.setCursorForHandle(handle)
     }
 
@@ -6965,7 +7208,8 @@ final class SelectionChromeOverlay: NSView {
         selectionView.resizeByExternalDrag(
             handle: handle,
             originalRect: dragOriginalRect,
-            currentPoint: point
+            currentPoint: point,
+            presentationRect: dragOriginalPresentationRect
         )
     }
 
@@ -7033,7 +7277,7 @@ final class SelectionChromeOverlay: NSView {
         SelectionView.drawSizeLabel(
             context: context,
             rect: rect,
-            text: selectionView?.selectionSizeLabelOverride
+            text: selectionView?.currentSelectionSizeLabel
         )
     }
 }
