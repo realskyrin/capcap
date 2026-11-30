@@ -61,6 +61,7 @@ class SelectionView: NSView {
     private var selectionRect: NSRect?
     private var dragStart: NSPoint = .zero
     private var dragOriginalRect: NSRect = .zero
+    private var dragPresentationRect: NSRect?
 
     // Whether annotation tools are active (pass mouse events through to canvas)
     var annotationToolActive = false
@@ -94,6 +95,13 @@ class SelectionView: NSView {
     /// pixels that actually exist, while normal screen capture continues to
     /// use the full overlay bounds.
     var selectionAdjustmentBounds: NSRect?
+    var selectionPresentationRect: NSRect? {
+        didSet {
+            guard selectionPresentationRect != oldValue else { return }
+            needsDisplay = true
+            refreshCursorRects()
+        }
+    }
     var aspectRatio: CGFloat? = nil
     var selectionSizeLabelOverride: String? {
         didSet { needsDisplay = true }
@@ -150,6 +158,21 @@ class SelectionView: NSView {
     // MARK: - Public
 
     var currentSelectionRect: NSRect? { selectionRect }
+    var currentSelectionSizeLabel: String? {
+        selectionSizeLabelOverride ?? selectionRect.map { "\(Int($0.width)) x \(Int($0.height))" }
+    }
+    var presentedSelectionRect: NSRect? {
+        scrollCaptureActive ? selectionRect : (selectionPresentationRect ?? selectionRect)
+    }
+
+    /// 预览只改变显示坐标，反向映射后再调整原始选区，避免改变实际截图尺寸
+    static func selectionPoint(_ point: NSPoint, from presentationRect: NSRect, to selectionRect: NSRect) -> NSPoint {
+        guard presentationRect.width > 0, presentationRect.height > 0 else { return point }
+        return NSPoint(
+            x: selectionRect.minX + (point.x - presentationRect.minX) * selectionRect.width / presentationRect.width,
+            y: selectionRect.minY + (point.y - presentationRect.minY) * selectionRect.height / presentationRect.height
+        )
+    }
 
     func refreshHoverAtCurrentMouseLocation() {
         guard state == .idle, !selectionLocked else { return }
@@ -188,11 +211,16 @@ class SelectionView: NSView {
     /// Resize the selection rect using a handle drag driven by an overlay
     /// (e.g. `SelectionChromeOverlay`) rather than the SelectionView's own
     /// mouse handling. Mirrors `mouseDragged`'s `.resize` branch.
-    func resizeByExternalDrag(handle: HandlePosition, originalRect: NSRect, currentPoint: NSPoint) {
+    func resizeByExternalDrag(
+        handle: HandlePosition, originalRect: NSRect, currentPoint: NSPoint, presentationRect: NSRect? = nil
+    ) {
+        let logicalPoint = presentationRect.map {
+            Self.selectionPoint(currentPoint, from: $0, to: originalRect)
+        } ?? currentPoint
         let newRect = SelectionView.resizedRect(
             from: originalRect,
             handle: handle,
-            currentPoint: currentPoint,
+            currentPoint: logicalPoint,
             aspectRatio: aspectRatio,
             bounds: selectionAdjustmentBounds ?? bounds
         )
@@ -222,7 +250,7 @@ class SelectionView: NSView {
             addCursorRect(bounds, cursor: .crosshair)
         } else if state == .selected,
                   selectionInteractionEnabled,
-                  let rect = selectionRect {
+                  let rect = presentedSelectionRect {
             let positions = SelectionView.handlePositions(for: rect)
             for (index, handle) in HandlePosition.allCases.enumerated() {
                 let position = positions[index]
@@ -256,7 +284,7 @@ class SelectionView: NSView {
     func setResizeCursorIfNeeded(at point: NSPoint, from sourceView: NSView) -> Bool {
         guard state == .selected,
               selectionInteractionEnabled,
-              let rect = selectionRect
+              let rect = presentedSelectionRect
         else { return false }
 
         let localPoint = convert(point, from: sourceView)
@@ -271,6 +299,7 @@ class SelectionView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        dragPresentationRect = nil
         updateCursor(at: point)
         if shouldConfirmFromSelectionDoubleClick(event: event, point: point) {
             dragAction = .none
@@ -298,6 +327,7 @@ class SelectionView: NSView {
             hoverWindowID = nil
             selectionOrigin = point
             dragStart = point
+            selectionPresentationRect = nil
             selectionRect = NSRect(origin: point, size: .zero)
             state = .drawing
             dragAction = .drawNew
@@ -307,24 +337,27 @@ class SelectionView: NSView {
         }
 
         if let rect = selectionRect, state == .selected {
+            let presentationRect = presentedSelectionRect ?? rect
             // Check control points first
-            if let handle = hitTestHandle(point: point, rect: rect) {
+            if let handle = hitTestHandle(point: point, rect: presentationRect) {
                 dragAction = .resize(handle)
-                dragStart = point
+                dragStart = Self.selectionPoint(point, from: presentationRect, to: rect)
                 dragOriginalRect = rect
+                dragPresentationRect = presentationRect
                 SelectionView.setCursorForHandle(handle)
                 delegate?.selectionDidStart(reason: .existingSelectionAdjustment)
                 return
             }
             // Check inside selection for move
-            if rect.contains(point) {
+            if presentationRect.contains(point) {
                 if annotationToolActive {
                     // Let canvas handle it
                     return
                 }
                 dragAction = .move
-                dragStart = point
+                dragStart = Self.selectionPoint(point, from: presentationRect, to: rect)
                 dragOriginalRect = rect
+                dragPresentationRect = presentationRect
                 NSCursor.arrow.set()
                 delegate?.selectionDidStart(reason: .existingSelectionAdjustment)
                 return
@@ -338,6 +371,7 @@ class SelectionView: NSView {
 
         // Start drawing new selection
         selectionOrigin = point
+        selectionPresentationRect = nil
         selectionRect = NSRect(origin: point, size: .zero)
         state = .drawing
         dragAction = .drawNew
@@ -349,7 +383,7 @@ class SelectionView: NSView {
         guard event.clickCount >= 2,
               state == .selected,
               selectionLocked,
-              let rect = selectionRect
+              let rect = presentedSelectionRect
         else { return false }
         return !rect.contains(point)
     }
@@ -359,7 +393,7 @@ class SelectionView: NSView {
               state == .selected,
               selectionLocked,
               selectionInteractionEnabled,
-              let rect = selectionRect
+              let rect = presentedSelectionRect
         else { return false }
         return rect.contains(point)
     }
@@ -393,6 +427,7 @@ class SelectionView: NSView {
         case .move:
             NSCursor.arrow.set()
             guard let _ = selectionRect else { return }
+            let point = logicalDragPoint(point)
             let dx = point.x - dragStart.x
             let dy = point.y - dragStart.y
             var newRect = dragOriginalRect.offsetBy(dx: dx, dy: dy)
@@ -403,6 +438,7 @@ class SelectionView: NSView {
 
         case .resize(let handle):
             SelectionView.setCursorForHandle(handle)
+            let point = logicalDragPoint(point)
             let newRect = SelectionView.resizedRect(
                 from: dragOriginalRect,
                 handle: handle,
@@ -417,6 +453,12 @@ class SelectionView: NSView {
         case .none:
             break
         }
+    }
+
+    private func logicalDragPoint(_ point: NSPoint) -> NSPoint {
+        guard let dragPresentationRect else { return point }
+        // 布局会在每次拖动回调后重新缩放，只能使用按下时的映射以免累计漂移
+        return Self.selectionPoint(point, from: dragPresentationRect, to: dragOriginalRect)
     }
 
     private func clampedForMove(_ rect: NSRect) -> NSRect {
@@ -437,11 +479,13 @@ class SelectionView: NSView {
         let point = convert(event.locationInWindow, from: nil)
         guard selectionInteractionEnabled else {
             dragAction = .none
+            dragPresentationRect = nil
             NSCursor.arrow.set()
             return
         }
         defer {
             dragAction = .none
+            dragPresentationRect = nil
             refreshCursorRects()
             updateCursor(at: point)
         }
@@ -623,7 +667,7 @@ class SelectionView: NSView {
         }
 
         // In idle state with no selection, just show the snapshot (already drawn above)
-        guard let rect = selectionRect, (state == .drawing || state == .selected),
+        guard let rect = presentedSelectionRect, (state == .drawing || state == .selected),
               rect.width > 0 || rect.height > 0 else {
             return
         }
@@ -661,7 +705,7 @@ class SelectionView: NSView {
             // Draw 8 control handles
             drawHandles(context: context, rect: rect)
             // Draw size label
-            SelectionView.drawSizeLabel(context: context, rect: rect)
+            SelectionView.drawSizeLabel(context: context, rect: rect, text: currentSelectionSizeLabel)
         } else if state == .selected, let selectionSizeLabelOverride {
             SelectionView.drawSizeLabel(context: context, rect: rect, text: selectionSizeLabelOverride)
         }
