@@ -82,23 +82,20 @@ CAPCAP=".build/debug/capcap"
 alias capcap='/Applications/capcap.app/Contents/MacOS/capcap'
 ```
 
-### 2. 在 capcap 设置中开启 Agent 命令行
+### 2. 授予 macOS 权限
 
-`capcap agent` 默认关闭，因为它可以借用 capcap 的屏幕录制权限截屏和读取窗口标题。打开 capcap 设置 -> 权限，开启 `Agent 命令行`。未开启时，`help` 和各子命令的 `--help` 仍可使用，其他调用都会以退出码 77 失败，错误码为 `agent_disabled`
-
-### 3. 授予 macOS 权限
+从终端或 Agent 宿主直接执行上面的二进制，不要经由 LaunchServices 启动。若启动环境被拒绝，命令返回退出码 77（`agent_disabled`）。`help` 和支持的子命令 `--help` 仍可使用
 
 截图功能需要 macOS 屏幕录制权限
 
 打开 `System Settings` -> `Privacy & Security` -> `Screen Recording`，给实际运行 `capcap agent` 的应用或宿主授权
 
-- 使用 `/Applications/capcap.app/Contents/MacOS/capcap` 时，给 capcap 授权
-- 从 Terminal、Codex 或其他代理宿主运行 debug binary 时，按系统提示给对应宿主授权
+- 无论运行已安装的可执行文件还是 debug binary，都按 macOS 提示给实际调用的 Terminal、Codex 或其他宿主授权
 - 授权后重新运行命令，必要时重启代理会话或终端
 
 只对已有图片执行 `agent annotate` 通常不需要屏幕录制权限，因为它不会捕获屏幕
 
-### 4. 准备可写输出目录
+### 3. 准备可写输出目录
 
 建议代理把中间文件写入临时目录
 
