@@ -3,6 +3,78 @@ import XCTest
 @testable import capcap
 
 final class WindowDetectorTests: XCTestCase {
+    func testMenuCaptureFrameUsesAccessibilityBoundsWithoutTransparentPadding() {
+        let windowFrame = CGRect(x: 849, y: 585, width: 299, height: 315)
+        let menuFrame = CGRect(x: 924, y: 660, width: 149, height: 165)
+
+        // 系统菜单的窗口四周各有 75pt 透明留白，实际截图应使用 AXMenu 的边界
+        XCTAssertEqual(WindowDetector.captureFrame(
+            layer: Int(CGWindowLevelForKey(.popUpMenuWindow)),
+            windowFrame: windowFrame,
+            menuFrame: menuFrame
+        ), menuFrame)
+    }
+
+    func testCaptureFrameKeepsOrdinaryWindowBounds() {
+        let windowFrame = CGRect(x: 849, y: 585, width: 299, height: 315)
+        let menuFrame = CGRect(x: 924, y: 660, width: 149, height: 165)
+
+        // 菜单的边界修正不能裁掉普通应用窗口的内容
+        XCTAssertEqual(WindowDetector.captureFrame(
+            layer: Int(CGWindowLevelForKey(.normalWindow)),
+            windowFrame: windowFrame,
+            menuFrame: menuFrame
+        ), windowFrame)
+    }
+
+    func testMenuCaptureFrameAllowsSubpointAccessibilityRounding() {
+        let windowFrame = CGRect(x: 849, y: 585, width: 299, height: 315)
+        let menuFrame = CGRect(x: 848.5, y: 584.5, width: 300, height: 316)
+
+        // AX 与 CG 的边界可有不足 1pt 的舍入误差，不应因此放弃真实菜单边界
+        XCTAssertEqual(WindowDetector.captureFrame(
+            layer: Int(CGWindowLevelForKey(.popUpMenuWindow)),
+            windowFrame: windowFrame,
+            menuFrame: menuFrame
+        ), menuFrame)
+    }
+
+    func testMenuCaptureFrameFallsBackForMissingOrInvalidAccessibilityBounds() {
+        let windowFrame = CGRect(x: 849, y: 585, width: 299, height: 315)
+        let invalidMenuFrames: [CGRect?] = [
+            nil,
+            .zero,
+            CGRect(x: 924, y: 660, width: 0, height: 165),
+            CGRect(x: 924, y: 660, width: 149, height: 0),
+            CGRect(x: CGFloat.nan, y: 660, width: 149, height: 165),
+            CGRect(x: 924, y: 660, width: CGFloat.nan, height: 165),
+            CGRect(x: 847, y: 660, width: 149, height: 165),
+            CGRect(x: 924, y: 660, width: 226, height: 165),
+            CGRect(x: 924, y: 660, width: 149, height: 242)
+        ]
+
+        // 无权限、无有效尺寸或命中其他菜单时，保留原窗口边界避免误裁
+        for menuFrame in invalidMenuFrames {
+            XCTAssertEqual(WindowDetector.captureFrame(
+                layer: Int(CGWindowLevelForKey(.popUpMenuWindow)),
+                windowFrame: windowFrame,
+                menuFrame: menuFrame
+            ), windowFrame, "无效菜单边界应回退：\(String(describing: menuFrame))")
+        }
+    }
+
+    func testMenuCaptureFramePreservesNegativeDisplayCoordinates() {
+        let windowFrame = CGRect(x: -1220, y: -475, width: 299, height: 315)
+        let menuFrame = CGRect(x: -1145, y: -400, width: 149, height: 165)
+
+        // 副屏可位于主屏左侧或上方，不能把全局坐标误夹到主屏原点
+        XCTAssertEqual(WindowDetector.captureFrame(
+            layer: Int(CGWindowLevelForKey(.popUpMenuWindow)),
+            windowFrame: windowFrame,
+            menuFrame: menuFrame
+        ), menuFrame)
+    }
+
     func testWindowAtSelectsSystemApplicationsPanelAboveAppWindow() {
         let detector = WindowDetector()
         detector.apply([
