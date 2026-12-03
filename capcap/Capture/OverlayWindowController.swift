@@ -91,6 +91,7 @@ class OverlayWindowController {
     private let windowSnapshotLoader: WindowSnapshotLoader
     private let windowImageLoader: WindowImageLoader
     private let snapshotProvider: ScreenSnapshotProviding
+    private let focusSensitiveDisplaysProvider: ([ScreenSnapshotTarget]) -> Set<CGDirectDisplayID>
     private let eventTrackingStateProvider: () -> Bool
     private let eventTrackingDismissal: () -> Void
     private let colorSamplerActiveProvider: () -> Bool
@@ -258,6 +259,9 @@ class OverlayWindowController {
         windowImageLoader: WindowImageLoader? = nil,
         snapshotTimeout: TimeInterval = 8,
         windowCaptureTimeout: TimeInterval = 2,
+        focusSensitiveDisplaysProvider: @escaping ([ScreenSnapshotTarget]) -> Set<CGDirectDisplayID> = {
+            WindowDetector.displaysWithFocusSensitiveWindows(in: $0)
+        },
         eventTrackingStateProvider: @escaping () -> Bool = {
             OverlayWindowController.isRunningEventTrackingMode
         },
@@ -290,6 +294,7 @@ class OverlayWindowController {
         self.windowImageLoader = windowImageLoader ?? WindowCaptureSource.makeLoader()
         self.snapshotTimeout = snapshotTimeout
         self.windowCaptureTimeout = windowCaptureTimeout
+        self.focusSensitiveDisplaysProvider = focusSensitiveDisplaysProvider
         self.eventTrackingStateProvider = eventTrackingStateProvider
         self.eventTrackingDismissal = eventTrackingDismissal
         self.colorSamplerActiveProvider = colorSamplerActiveProvider
@@ -317,6 +322,7 @@ class OverlayWindowController {
         self.postCaptureAction = .edit
         self.triggerContext = nil
         self.snapshotProvider = ScreenSnapshotProvider.shared
+        self.focusSensitiveDisplaysProvider = { WindowDetector.displaysWithFocusSensitiveWindows(in: $0) }
         self.windowSnapshotLoader = { WindowDetector.snapshot(primaryScreenArea: $0) }
         self.windowImageLoader = { windowID, pointSize in
             try await ScreenCapturer.captureWindowAsync(
@@ -358,6 +364,7 @@ class OverlayWindowController {
         self.postCaptureAction = .edit
         self.triggerContext = nil
         self.snapshotProvider = ScreenSnapshotProvider.shared
+        self.focusSensitiveDisplaysProvider = { WindowDetector.displaysWithFocusSensitiveWindows(in: $0) }
         self.windowSnapshotLoader = { WindowDetector.snapshot(primaryScreenArea: $0) }
         self.windowImageLoader = { windowID, pointSize in
             try await ScreenCapturer.captureWindowAsync(
@@ -436,7 +443,7 @@ class OverlayWindowController {
 
         let targets = Self.snapshotTargets()
         pendingFocusSensitiveSnapshotDisplayIDs = shouldCaptureSnapshots
-            ? WindowDetector.displaysWithFocusSensitiveWindows(in: targets)
+            ? focusSensitiveDisplaysProvider(targets)
             : []
         pendingFocusSensitiveForegroundClaim = !pendingFocusSensitiveSnapshotDisplayIDs.isEmpty
         expectedSnapshotDisplayIDs = Set(targets.map(\.displayID))
@@ -532,6 +539,7 @@ class OverlayWindowController {
                       !self.sessionEnded, self.pendingFocusSensitiveWindowEnumeration else { return }
                 self.pendingFocusSensitiveWindowEnumeration = false
                 self.windowEnumerationDeadline = nil
+                self.finishDeferredPresentationIfReady(generation: generation, force: self.snapshotCaptureFinished)
                 self.claimForegroundAfterFocusSensitiveSnapshotIfNeeded()
             }
             windowEnumerationDeadline = deadline
@@ -557,6 +565,7 @@ class OverlayWindowController {
                 self.pendingFocusSensitiveWindowEnumeration = false
                 self.windowEnumerationDeadline?.cancel()
                 self.windowEnumerationDeadline = nil
+                self.finishDeferredPresentationIfReady(generation: generation, force: self.snapshotCaptureFinished)
                 self.claimForegroundAfterFocusSensitiveSnapshotIfNeeded()
             }
         }
@@ -582,7 +591,6 @@ class OverlayWindowController {
             focusSensitiveSnapshotResolved(displayID: displayID)
             resumePendingSelectionIfReady(displayID: displayID)
             finishDeferredPresentationIfReady(
-                displayID: displayID,
                 generation: generation
             )
         case .failure(let displayID, _):
@@ -592,7 +600,6 @@ class OverlayWindowController {
             }
             focusSensitiveSnapshotResolved(displayID: displayID)
             finishDeferredPresentationIfReady(
-                displayID: displayID,
                 generation: generation
             )
         case .finished:
@@ -616,16 +623,17 @@ class OverlayWindowController {
     }
 
     private func finishDeferredPresentationIfReady(
-        displayID: CGDirectDisplayID? = nil,
         generation: Int,
         force: Bool = false
     ) {
         guard let presentationBlocker = deferredPresentationBlocker,
               generation == presentationGeneration,
-              !sessionEnded else { return }
+              !sessionEnded, !pendingFocusSensitiveWindowEnumeration else { return }
+        // 关闭本应用的菜单也会改变窗口列表，必须与浮层一样等待枚举及目标屏幕像素。
         if !force,
            let firstFrameTargetDisplayID,
-           displayID != firstFrameTargetDisplayID {
+           screenSnapshots[firstFrameTargetDisplayID] == nil,
+           !failedSnapshotDisplayIDs.contains(firstFrameTargetDisplayID) {
             return
         }
 
@@ -676,7 +684,12 @@ class OverlayWindowController {
     }
 
     private func presentOverlay(generation: Int) {
-        guard windows.isEmpty else { return }
+        guard generation == presentationGeneration, !sessionEnded, windows.isEmpty,
+              deferredPresentationBlocker == nil else { return }
+        // 菜单可能在浮层前置时关闭，像素与可选窗口都准备好后才能遮盖原应用。
+        guard !pendingFocusSensitiveForegroundClaim
+                || (pendingFocusSensitiveSnapshotDisplayIDs.isEmpty && !pendingFocusSensitiveWindowEnumeration)
+        else { return }
 
         // Cache each screen's AppKit frame so the magnifier lens panel can map a
         // global mouse location onto the matching snapshot's pixel coords.
@@ -759,6 +772,8 @@ class OverlayWindowController {
             window.orderFrontRegardless()
         }
         CATransaction.commit()
+        // 弹窗枚举可能早于选区视图创建，首帧就初始化悬停，不要求鼠标再移动一次。
+        activeSelectionViews.forEach { $0.refreshHoverAtCurrentMouseLocation() }
         triggerContext?.mark(.overlayOrderedFront)
 
         if shouldShowMagnifierLensPanel {
@@ -904,7 +919,11 @@ class OverlayWindowController {
     private func claimForegroundAfterFocusSensitiveSnapshotIfNeeded() {
         guard pendingFocusSensitiveForegroundClaim, pendingFocusSensitiveSnapshotDisplayIDs.isEmpty,
               !pendingFocusSensitiveWindowEnumeration,
-              !windows.isEmpty else { return }
+              !sessionEnded else { return }
+        if windows.isEmpty {
+            presentOverlay(generation: presentationGeneration)
+            return
+        }
         pendingFocusSensitiveForegroundClaim = false
         guard !sessionEnded, editController == nil, pendingSelection == nil,
               cursorWasPushed, !cursorPopped else { return }

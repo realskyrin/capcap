@@ -172,6 +172,7 @@ final class OverlayPresentationTests: XCTestCase {
                 Thread.sleep(forTimeInterval: 2)
                 return .success([])
             },
+            focusSensitiveDisplaysProvider: { _ in [] },
             onComplete: { _ in }
         )
 
@@ -194,6 +195,185 @@ final class OverlayPresentationTests: XCTestCase {
         XCTAssertEqual(provider.captureCount, 1, "Repeated activation must not start a second session")
         controller.cancel()
         XCTAssertEqual(provider.cancellationCount, 1)
+    }
+
+    func testSensitiveMenuWaitsForEnumerationAfterPixelsAndSelectsWithoutMouseMovement() throws {
+        _ = NSApplication.shared
+        let provider = ControlledScreenSnapshotProvider()
+        let mousePoint = NSEvent.mouseLocation
+        let primaryHeight = try XCTUnwrap(NSScreen.screens.first?.frame.height)
+        let menu = DetectedWindow(
+            name: "AirBuddy", windowID: 68_410,
+            layer: Int(CGWindowLevelForKey(.popUpMenuWindow)),
+            frame: CGRect(x: mousePoint.x - 10, y: primaryHeight - mousePoint.y - 10,
+                          width: 20, height: 20)
+        )
+        let enumeration = ControlledWindowEnumeration(windows: [menu])
+        let controller = OverlayWindowController(
+            snapshotProvider: provider,
+            windowSnapshotLoader: { enumeration.load($0) },
+            focusSensitiveDisplaysProvider: { Set($0.prefix(1).map(\.displayID)) },
+            eventTrackingStateProvider: { false },
+            modalWindowProvider: { nil },
+            onComplete: { _ in }
+        )
+        defer {
+            enumeration.release()
+            controller.cancel()
+        }
+
+        controller.activate()
+        wait(for: [enumeration.started], timeout: 1)
+        XCTAssertFalse(controller.isOverlayPresented)
+        let displayID = try XCTUnwrap(provider.targets.first?.displayID)
+        let snapshot = makeImage()
+        provider.emit(.image(displayID: displayID, image: snapshot))
+        drainMainRunLoop()
+
+        XCTAssertEqual(controller.appliedSnapshotCount, 1)
+        XCTAssertFalse(controller.isOverlayPresented, "冻结像素完成后仍须等待菜单窗口几何")
+        XCTAssertFalse(controller.isMagnifierLensPanelPresented)
+
+        enumeration.release()
+        wait(for: [enumeration.returned], timeout: 1)
+        drainMainRunLoop()
+        XCTAssertTrue(controller.isOverlayPresented)
+
+        let view = try XCTUnwrap(controller.activeSelectionViews.first {
+            $0.window?.screen?.frame.contains(mousePoint) == true
+        })
+        let window = try XCTUnwrap(view.window)
+        let selection = MenuSelectionTrackingDelegate()
+        view.delegate = selection
+        let eventPoint = window.convertPoint(fromScreen: mousePoint)
+        // 展示后直接点击，不能依赖额外 mouseMoved 才识别已有菜单。
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(
+                with: type, location: eventPoint, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1
+            ))
+            if type == .leftMouseDown { view.mouseDown(with: event) }
+            else { view.mouseUp(with: event) }
+        }
+        XCTAssertEqual(selection.windowID, menu.windowID)
+    }
+
+    func testSensitiveEventTrackingMenuWaitsForEnumerationBeforeDismissal() throws {
+        _ = NSApplication.shared
+        let provider = ControlledScreenSnapshotProvider()
+        let enumeration = ControlledWindowEnumeration(windows: [])
+        var eventTrackingIsActive = true
+        var dismissalCount = 0
+        let controller = OverlayWindowController(
+            snapshotProvider: provider,
+            windowSnapshotLoader: { enumeration.load($0) },
+            focusSensitiveDisplaysProvider: { Set($0.map(\.displayID)) },
+            eventTrackingStateProvider: { eventTrackingIsActive },
+            eventTrackingDismissal: {
+                dismissalCount += 1
+                eventTrackingIsActive = false
+            },
+            modalWindowProvider: { nil },
+            onComplete: { _ in }
+        )
+        defer {
+            enumeration.release()
+            controller.cancel()
+        }
+
+        controller.activate()
+        wait(for: [enumeration.started], timeout: 1)
+        XCTAssertFalse(provider.targets.isEmpty)
+        for target in provider.targets {
+            provider.emit(.image(displayID: target.displayID, image: makeImage()))
+        }
+        drainMainRunLoop()
+
+        // 本应用自己的菜单同样要保留到枚举结束，不能只等像素就提前关闭。
+        XCTAssertTrue(eventTrackingIsActive)
+        XCTAssertEqual(dismissalCount, 0)
+        XCTAssertFalse(controller.isOverlayPresented)
+
+        enumeration.release()
+        wait(for: [enumeration.returned], timeout: 1)
+        drainMainRunLoop()
+
+        XCTAssertFalse(eventTrackingIsActive)
+        XCTAssertEqual(dismissalCount, 1)
+        XCTAssertTrue(controller.isOverlayPresented)
+    }
+
+    func testSensitiveMenuWaitsForPixelsAfterEnumeration() throws {
+        _ = NSApplication.shared
+        let provider = ControlledScreenSnapshotProvider()
+        let enumeration = ControlledWindowEnumeration(windows: [])
+        let controller = OverlayWindowController(
+            snapshotProvider: provider,
+            windowSnapshotLoader: { enumeration.load($0) },
+            focusSensitiveDisplaysProvider: { Set($0.prefix(1).map(\.displayID)) },
+            eventTrackingStateProvider: { false },
+            modalWindowProvider: { nil },
+            onComplete: { _ in }
+        )
+        defer {
+            enumeration.release()
+            controller.cancel()
+        }
+
+        enumeration.release()
+        controller.activate()
+        wait(for: [enumeration.returned], timeout: 1)
+        drainMainRunLoop()
+        XCTAssertFalse(controller.isOverlayPresented, "窗口几何完成前后都不能用未冻结桌面遮住菜单")
+        XCTAssertFalse(controller.isMagnifierLensPanelPresented)
+
+        let displayID = try XCTUnwrap(provider.targets.first?.displayID)
+        let snapshot = makeImage()
+        provider.emit(.image(displayID: displayID, image: snapshot))
+        drainMainRunLoop()
+        XCTAssertTrue(controller.isOverlayPresented)
+        let view = try XCTUnwrap(controller.activeSelectionViews.first {
+            ($0.window?.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) == displayID
+        })
+        let background = try XCTUnwrap(view.backgroundSnapshot)
+        XCTAssertTrue(background.cgImage(forProposedRect: nil, context: nil, hints: nil) === snapshot)
+    }
+
+    func testCancellingSensitiveMenuPreparationRejectsLatePixelsAndEnumeration() throws {
+        _ = NSApplication.shared
+        let provider = ControlledScreenSnapshotProvider()
+        let enumeration = ControlledWindowEnumeration(windows: [])
+        var completionCount = 0
+        let controller = OverlayWindowController(
+            snapshotProvider: provider,
+            windowSnapshotLoader: { enumeration.load($0) },
+            focusSensitiveDisplaysProvider: { Set($0.prefix(1).map(\.displayID)) },
+            eventTrackingStateProvider: { false },
+            modalWindowProvider: { nil },
+            onComplete: { _ in completionCount += 1 }
+        )
+        defer {
+            enumeration.release()
+            controller.cancel()
+        }
+
+        controller.activate()
+        wait(for: [enumeration.started], timeout: 1)
+        let displayID = try XCTUnwrap(provider.targets.first?.displayID)
+        controller.cancel()
+        provider.emit(.image(displayID: displayID, image: makeImage()))
+        enumeration.release()
+        wait(for: [enumeration.returned], timeout: 1)
+        drainMainRunLoop()
+
+        XCTAssertTrue(controller.isCaptureSessionEnded)
+        XCTAssertFalse(controller.isOverlayPresented)
+        XCTAssertTrue(controller.activeSelectionViews.isEmpty)
+        XCTAssertFalse(controller.isMagnifierLensPanelPresented)
+        XCTAssertEqual(controller.appliedSnapshotCount, 0)
+        XCTAssertEqual(completionCount, 1)
     }
 
     func testLegacyDisabledMagnifierPreferenceIsIgnored() {
@@ -1205,6 +1385,37 @@ private final class ControlledScreenSnapshotProvider: ScreenSnapshotProviding {
 
     func emit(_ event: ScreenSnapshotEvent) {
         eventHandler?(event)
+    }
+}
+
+private final class ControlledWindowEnumeration: @unchecked Sendable {
+    let started = XCTestExpectation(description: "窗口枚举已开始")
+    let returned = XCTestExpectation(description: "窗口枚举已返回")
+    private let gate = DispatchSemaphore(value: 0)
+    private let windows: [DetectedWindow]
+
+    init(windows: [DetectedWindow]) {
+        self.windows = windows
+    }
+
+    func load(_ primaryScreenArea: CGFloat) -> Result<[DetectedWindow], WindowDetectionError> {
+        started.fulfill()
+        // 仅暂停后台枚举，主线程仍能接收屏幕快照并处理取消。
+        gate.wait()
+        returned.fulfill()
+        return .success(windows)
+    }
+
+    func release() { gate.signal() }
+}
+
+private final class MenuSelectionTrackingDelegate: SelectionViewDelegate {
+    var windowID: CGWindowID?
+
+    func selectionDidStart(reason: SelectionStartReason) {}
+
+    func selectionDidComplete(rect: NSRect, inView view: NSView, isWindowSelection: Bool, windowID: CGWindowID?) {
+        self.windowID = windowID
     }
 }
 

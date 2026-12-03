@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import CoreGraphics
 
 struct DetectedWindow: Sendable {
@@ -129,6 +130,7 @@ class WindowDetector {
         }
 
         let ownPID = ProcessInfo.processInfo.processIdentifier
+        let canReadMenuBounds = AXIsProcessTrusted()
 
         let detectedWindows: [DetectedWindow] = infoList.compactMap { info -> DetectedWindow? in
             guard let pid = info[kCGWindowOwnerPID as String] as? pid_t,
@@ -154,6 +156,10 @@ class WindowDetector {
             var rect = CGRect.zero
             guard CGRectMakeWithDictionaryRepresentation(boundsNS as CFDictionary, &rect) else { return nil }
             guard rect.width > 1, rect.height > 1 else { return nil }
+            if layer == popUpMenuLayer, canReadMenuBounds {
+                rect = captureFrame(layer: layer, windowFrame: rect,
+                                    menuFrame: menuFrame(in: rect, ownerPID: pid))
+            }
 
             // For windows above normal app levels (dock, menu bar, popups, etc.),
             // skip near-full-screen ones — these are typically invisible system
@@ -173,6 +179,60 @@ class WindowDetector {
         }
 
         return .success(detectedWindows)
+    }
+
+    static func captureFrame(layer: Int, windowFrame: CGRect, menuFrame: CGRect?) -> CGRect {
+        guard layer == popUpMenuLayer, let menuFrame,
+              menuFrame.minX.isFinite, menuFrame.minY.isFinite,
+              menuFrame.width.isFinite, menuFrame.height.isFinite,
+              menuFrame.width > 0, menuFrame.height > 0,
+              windowFrame.insetBy(dx: -1, dy: -1).contains(menuFrame) else { return windowFrame }
+        // 菜单的 WindowServer 窗口包含阴影留白，只使用同一窗口内真实可操作的菜单边界
+        return menuFrame
+    }
+
+    private static func menuFrame(in windowFrame: CGRect, ownerPID: pid_t) -> CGRect? {
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.05)
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(
+            system, Float(windowFrame.midX), Float(windowFrame.midY), &hit
+        ) == .success, var element = hit else { return nil }
+
+        // 辅助功能由其他进程响应，限制遍历深度和消息等待，失败时继续使用原窗口边界
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.15
+        for _ in 0..<8 {
+            guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
+            AXUIElementSetMessagingTimeout(element, 0.05)
+            var pid: pid_t = 0
+            guard AXUIElementGetPid(element, &pid) == .success, pid == ownerPID else { return nil }
+            var role: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role) == .success else {
+                return nil
+            }
+            if role as? String == kAXMenuRole as String {
+                var positionValue: CFTypeRef?
+                var sizeValue: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &positionValue) == .success,
+                      AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeValue) == .success,
+                      let positionValue, let sizeValue,
+                      CFGetTypeID(positionValue) == AXValueGetTypeID(),
+                      CFGetTypeID(sizeValue) == AXValueGetTypeID() else { return nil }
+                let position = unsafeBitCast(positionValue, to: AXValue.self)
+                let size = unsafeBitCast(sizeValue, to: AXValue.self)
+                var point = CGPoint.zero
+                var dimensions = CGSize.zero
+                guard AXValueGetType(position) == .cgPoint, AXValueGetType(size) == .cgSize,
+                      AXValueGetValue(position, .cgPoint, &point),
+                      AXValueGetValue(size, .cgSize, &dimensions) else { return nil }
+                return CGRect(origin: point, size: dimensions)
+            }
+            var parent: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, kAXParentAttribute as CFString, &parent) == .success,
+                  let parent, CFGetTypeID(parent) == AXUIElementGetTypeID() else { return nil }
+            element = unsafeBitCast(parent, to: AXUIElement.self)
+        }
+        return nil
     }
 
     /// Commit a previously-created value snapshot to this detector.
