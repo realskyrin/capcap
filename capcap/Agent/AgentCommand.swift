@@ -46,17 +46,17 @@ private struct AgentCLI {
 
     func run() throws -> AgentResponse {
         let execute = try parse()
-        guard Defaults.agentCommandsEnabled else {
-            throw AgentCLIError.disabled(
-                "capcap agent commands are disabled; turn on Agent Command Line in capcap Settings > Permissions"
+        guard !AgentLaunchGuard.isSelfResponsible else {
+            throw AgentCLIError.launchRefused(
+                "capcap agent must be run directly from a terminal or agent host; launches through open -a or with disclaimed responsibility are refused"
             )
         }
         return try execute()
     }
 
-    // Parsing runs before the Settings gate so help and usage errors work while
-    // agent commands are off. Keep screen, window, and file content access in
-    // the returned closure.
+    // Parsing runs before the launch check so help and usage errors still work
+    // when the launch is refused. Keep screen, window, and file content access
+    // in the returned closure.
     private func parse() throws -> () throws -> AgentResponse {
         guard let subcommand = arguments.first else {
             throw AgentCLIError.usage("Missing agent subcommand")
@@ -156,8 +156,8 @@ private struct AgentCLI {
     Discover the complete annotation contract with agent schema
     Validate against the exact image before rendering with agent validate
     Image coordinates are pixels; capture rects/window frames are global CG points
-    Agent commands are off by default; turn on Agent Command Line in capcap Settings > Permissions
-    Errors are JSON on stderr; exit 64 means invalid arguments, exit 1 means operation failed, exit 77 means agent commands are disabled
+    Run this executable directly; launches through open -a or with disclaimed responsibility are refused
+    Errors are JSON on stderr; exit 64 means invalid arguments, exit 1 means operation failed, exit 77 means the launch was refused
     Coordinates are pixels with a top-left origin
     """
 }
@@ -166,11 +166,11 @@ enum AgentCLIError: Error {
     case help(String)
     case usage(String)
     case failure(String)
-    case disabled(String)
+    case launchRefused(String)
 
     var message: String {
         switch self {
-        case .help(let text), .usage(let text), .failure(let text), .disabled(let text):
+        case .help(let text), .usage(let text), .failure(let text), .launchRefused(let text):
             return text
         }
     }
@@ -183,9 +183,30 @@ enum AgentCLIError: Error {
             return 64
         case .failure:
             return 1
-        case .disabled:
+        case .launchRefused:
             return 77
         }
+    }
+}
+
+/// TCC checks the grants of a process's responsible process. capcap is its own
+/// responsible process when LaunchServices starts it (`open -a capcap --args
+/// agent ...`) or when the spawner disclaims responsibility, so its Screen
+/// Recording and file grants would serve whoever launched it. Run directly from
+/// a terminal or agent host, the host is responsible and its own grants apply.
+private enum AgentLaunchGuard {
+    private typealias ResponsiblePIDFunction = @convention(c) (pid_t) -> pid_t
+
+    static var isSelfResponsible: Bool {
+        let pid = getpid()
+        // Private API; RTLD_DEFAULT is (void *)-2. Without it, fall back to the
+        // LaunchServices case, which reparents the process to launchd.
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid") else {
+            return getppid() == 1
+        }
+        let responsiblePID = unsafeBitCast(symbol, to: ResponsiblePIDFunction.self)(pid)
+        guard responsiblePID > 0 else { return getppid() == 1 }
+        return responsiblePID == pid
     }
 }
 
@@ -958,7 +979,7 @@ enum AgentIO {
         let code: String
         switch exitCode {
         case 64: code = "invalid_arguments"
-        case 77: code = "agent_disabled"
+        case 77: code = "launch_refused"
         default: code = "operation_failed"
         }
         let object: [String: Any] = ["ok": false, "error": ["code": code, "message": message], "exitCode": Int(exitCode)]
