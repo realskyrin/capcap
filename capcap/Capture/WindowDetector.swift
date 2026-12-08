@@ -20,6 +20,7 @@ struct DetectedWindow: Sendable {
     let layer: Int
     let frame: CGRect   // CG coordinates (global, top-left origin)
     var requiresCompositedScreenBackdrop = false
+    var isTransientCard = false
 
     var usesCompositedScreenBackdrop: Bool {
         layer >= 20 || requiresCompositedScreenBackdrop
@@ -27,7 +28,7 @@ struct DetectedWindow: Sendable {
 
     var isSelectableCaptureTarget: Bool {
         // 保留应用窗口、系统面板和弹出菜单，避免菜单栏、插入光标等表层抢占悬停选择
-        Self.selectableLayers.contains(layer)
+        Self.selectableLayers.contains(layer) || isTransientCard
     }
 }
 
@@ -59,6 +60,7 @@ class WindowDetector {
 
     private static let popUpMenuLayer = Int(CGWindowLevelForKey(.popUpMenuWindow))
     private static let normalLayer = Int(CGWindowLevelForKey(.normalWindow))
+    private static let screenSaverLayer = Int(CGWindowLevelForKey(.screenSaverWindow))
     private static let panelLayers: Set<Int> = [
         Int(CGWindowLevelForKey(.floatingWindow)),
         Int(CGWindowLevelForKey(.modalPanelWindow)),
@@ -106,6 +108,8 @@ class WindowDetector {
     ) -> Bool {
         // 系统面板可能由 Siri 等辅助进程承载，不能用最前台应用的 PID 判断其焦点状态
         if layer == popUpMenuLayer || layer == DetectedWindow.systemPanelLayer { return true }
+        // 高层连接卡片可能不取得前台焦点，仍须在浮层前置前冻结画面和解析边界。
+        if layer > screenSaverLayer, ownerPID != ProcessInfo.processInfo.processIdentifier { return true }
         guard let focusOwner, ownerPID == focusOwner.pid else { return false }
         if panelLayers.contains(layer) { return true }
         return layer == normalLayer && !focusOwner.isRegularApp
@@ -159,6 +163,24 @@ class WindowDetector {
             guard rect.width > 1, rect.height > 1 else { return nil }
             let windowFrame = rect
             let windowID = info[kCGWindowNumber as String] as? CGWindowID ?? 0
+            if pid != ownPID, layer > Self.screenSaverLayer {
+                // 耳机卡片由高层全屏透明窗口承载，AX 只提供外壳，不能把整屏壳当选区。
+                guard canReadAccessibilityBounds,
+                      rect.width * rect.height > primaryScreenArea * 0.8,
+                      let content = accessibilityBounds(in: rect, ownerPID: pid),
+                      content.role == kAXWindowRole as String,
+                      content.subrole == kAXSystemDialogSubrole as String,
+                      abs(content.frame.minX - rect.minX) <= 1,
+                      abs(content.frame.minY - rect.minY) <= 1,
+                      abs(content.frame.maxX - rect.maxX) <= 1,
+                      abs(content.frame.maxY - rect.maxY) <= 1,
+                      let image = ScreenCapturer.capture(windowID: windowID, pointSize: rect.size, timeout: 0.8),
+                      let cardFrame = WindowEffects.transientContentRect(in: image, windowFrame: rect) else { return nil }
+                return DetectedWindow(
+                    name: info[kCGWindowOwnerName as String] as? String ?? "", windowID: windowID,
+                    layer: layer, frame: cardFrame, requiresCompositedScreenBackdrop: true, isTransientCard: true
+                )
+            }
             if canReadAccessibilityBounds, layer == popUpMenuLayer {
                 rect = captureFrame(layer: layer, windowFrame: windowFrame,
                                     menuFrame: menuFrame(in: windowFrame, ownerPID: pid))
@@ -337,6 +359,12 @@ class WindowDetector {
     /// Commit a previously-created value snapshot to this detector.
     func apply(_ detectedWindows: [DetectedWindow]) {
         windows = detectedWindows
+    }
+
+    var overlayWindowLevel: NSWindow.Level {
+        let highestContainer = windows.filter(\.isTransientCard).map(\.layer).max() ?? 0
+        // 只跟随已验证的小卡片抬升本轮浮层，未知系统覆盖层不能改变截图层级。
+        return NSWindow.Level(rawValue: max(Self.screenSaverLayer, highestContainer + 1))
     }
 
     /// High-layer system surfaces (menu bar, Dock, popups) are often only a

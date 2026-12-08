@@ -363,6 +363,62 @@ enum WindowEffects {
         return AlphaMaskAnalysis(mask: mask, visibleBounds: visibleBounds)
     }
 
+    static func transientContentRect(in image: NSImage, windowFrame: CGRect) -> CGRect? {
+        guard windowFrame.minX.isFinite, windowFrame.minY.isFinite,
+              windowFrame.width.isFinite, windowFrame.height.isFinite,
+              windowFrame.width > 0, windowFrame.height > 0,
+              let source = image.cgImagePreservingBacking(), hasAlpha(source),
+              source.width > 0, source.height > 0 else { return nil }
+        let width = source.width
+        let height = source.height
+        let bytesPerRow = width * 4
+        var pixels = [UInt8](repeating: 0, count: bytesPerRow * height)
+        let drewSource = pixels.withUnsafeMutableBytes { bytes -> Bool in
+            guard let context = CGContext(
+                data: bytes.baseAddress, width: width, height: height,
+                bitsPerComponent: 8, bytesPerRow: bytesPerRow,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.setBlendMode(.copy)
+            context.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drewSource else { return nil }
+
+        var minX = width
+        var minY = height
+        var maxX = -1
+        var maxY = -1
+        var bodyPixelCount = 0
+        for y in 0..<height {
+            for x in 0..<width where pixels[y * bytesPerRow + x * 4 + 3] >= 128 {
+                minX = min(minX, x)
+                minY = min(minY, y)
+                maxX = max(maxX, x)
+                maxY = max(maxY, y)
+                bodyPixelCount += 1
+            }
+        }
+        guard maxX >= minX, maxY >= minY else { return nil }
+        let bodyWidth = maxX - minX + 1
+        let bodyHeight = maxY - minY + 1
+        let bodyArea = Double(bodyWidth) * Double(bodyHeight)
+        // 排除柔和阴影、全屏遮罩及稀疏文字；只有成片的卡片主体才产生可选边界
+        guard bodyArea < Double(width) * Double(height) * 0.8,
+              Double(bodyPixelCount) / bodyArea >= 0.8 else { return nil }
+        let scaleX = windowFrame.width / CGFloat(width)
+        let scaleY = windowFrame.height / CGFloat(height)
+        let rect = CGRect(
+            x: windowFrame.minX + CGFloat(minX) * scaleX,
+            y: windowFrame.minY + CGFloat(minY) * scaleY,
+            width: CGFloat(bodyWidth) * scaleX,
+            height: CGFloat(bodyHeight) * scaleY
+        )
+        guard rect.width > 40, rect.height > 40 else { return nil }
+        return rect
+    }
+
     private static func hasAlpha(_ image: CGImage) -> Bool {
         switch image.alphaInfo {
         case .none, .noneSkipFirst, .noneSkipLast:

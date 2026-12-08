@@ -710,7 +710,7 @@ class OverlayWindowController {
             let window = displayID.flatMap { preparedOverlayPanels.removeValue(forKey: $0) }
                 ?? OverlayPanelPool.shared.lease(for: screen)
             let surfacePresentationToken = window.surfacePresentationToken
-            window.level = .screenSaver
+            window.level = windowDetector.overlayWindowLevel
             window.isOpaque = false
             window.backgroundColor = .clear
             window.ignoresMouseEvents = false
@@ -783,6 +783,7 @@ class OverlayWindowController {
             setupMagnifierLensPanel()
         } else {
             chipWindow = CursorChipWindow(text: currentCursorChipText)
+            chipWindow?.level = windowDetector.overlayWindowLevel + 1
             chipWindow?.show()
         }
 
@@ -1439,6 +1440,7 @@ class OverlayWindowController {
     private func setupMagnifierLensPanel() {
         guard magnifierLensPanel == nil else { return }
         let lens = MagnifierLensPanelWindow()
+        lens.level = windowDetector.overlayWindowLevel + 1
         magnifierLensPanel = lens
         magnifierLensPanelFormat = .hex
         lens.show()
