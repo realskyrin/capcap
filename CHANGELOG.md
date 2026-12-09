@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.28] - 2026-12-09
+
+### Added
+- Add presets for custom image hosts (d1af80f)
+- Add full-screen editing and eight-point cropping for long screenshots (2f410b3)
+- Show selection dimensions live while keeping capture hints clear (70d7023)
+- Add a Settings toggle for the agent CLI (52da823)
+
+### Fixed
+- Snap captures to standalone dialog bounds and fix popup selection timing and menu margins (8e3c07c, 273c42c)
+- Fit toolbar previews to sidebar content and keep the editor toolbar sharp on 1x displays (dcbe809, a4f9c9e)
+- Cancel long screenshots with Escape (828b761)
+- Fix stitching gaps and section order in small or sparse scroll captures (572cbea, f2b9135, dd7f5f1)
+- Refuse agent commands when capcap is the responsible process (9b99018)
+
+### Changed
+- Simplify scroll capture controls and let Space switch modes (1eaebf4)
+
 ## [1.7.27] - 2026-11-24
 
 ### Added
