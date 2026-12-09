@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.7.28] - 2026-12-09
+## [1.7.29] - 2026-12-09
+
+Includes the changes prepared for v1.7.28, which was not published.
 
 ### Added
 - Add presets for custom image hosts (d1af80f)
@@ -16,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add a Settings toggle for the agent CLI (52da823)
 
 ### Fixed
+- Keep full-screen long screenshot editor toolbars visible on narrow displays (54a6cf3)
 - Snap captures to standalone dialog bounds and fix popup selection timing and menu margins (8e3c07c, 273c42c)
 - Fit toolbar previews to sidebar content and keep the editor toolbar sharp on 1x displays (dcbe809, a4f9c9e)
 - Cancel long screenshots with Escape (828b761)
