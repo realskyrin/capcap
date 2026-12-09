@@ -19,9 +19,10 @@ struct DetectedWindow: Sendable {
     let windowID: CGWindowID
     let layer: Int
     let frame: CGRect   // CG coordinates (global, top-left origin)
+    var requiresCompositedScreenBackdrop = false
 
     var usesCompositedScreenBackdrop: Bool {
-        layer >= 20
+        layer >= 20 || requiresCompositedScreenBackdrop
     }
 
     var isSelectableCaptureTarget: Bool {
@@ -130,7 +131,7 @@ class WindowDetector {
         }
 
         let ownPID = ProcessInfo.processInfo.processIdentifier
-        let canReadMenuBounds = AXIsProcessTrusted()
+        let canReadAccessibilityBounds = AXIsProcessTrusted()
 
         let detectedWindows: [DetectedWindow] = infoList.compactMap { info -> DetectedWindow? in
             guard let pid = info[kCGWindowOwnerPID as String] as? pid_t,
@@ -156,9 +157,18 @@ class WindowDetector {
             var rect = CGRect.zero
             guard CGRectMakeWithDictionaryRepresentation(boundsNS as CFDictionary, &rect) else { return nil }
             guard rect.width > 1, rect.height > 1 else { return nil }
-            if layer == popUpMenuLayer, canReadMenuBounds {
-                rect = captureFrame(layer: layer, windowFrame: rect,
-                                    menuFrame: menuFrame(in: rect, ownerPID: pid))
+            let windowFrame = rect
+            let windowID = info[kCGWindowNumber as String] as? CGWindowID ?? 0
+            if canReadAccessibilityBounds, layer == popUpMenuLayer {
+                rect = captureFrame(layer: layer, windowFrame: windowFrame,
+                                    menuFrame: menuFrame(in: windowFrame, ownerPID: pid))
+            } else if canReadAccessibilityBounds,
+                      layer == normalLayer || panelLayers.contains(layer),
+                      let content = accessibilityBounds(in: windowFrame, ownerPID: pid),
+                      matchingWindowID(at: CGPoint(x: content.frame.midX, y: content.frame.midY),
+                                       ownerPID: pid, in: infoList) == windowID {
+                rect = captureFrame(layer: layer, windowFrame: windowFrame, contentFrame: content.frame,
+                                    role: content.role, subrole: content.subrole)
             }
 
             // For windows above normal app levels (dock, menu bar, popups, etc.),
@@ -171,14 +181,103 @@ class WindowDetector {
             }
 
             let name = info[kCGWindowOwnerName as String] as? String ?? ""
-            let windowID = info[kCGWindowNumber as String] as? CGWindowID ?? 0
-            let detected = DetectedWindow(name: name, windowID: windowID, layer: layer, frame: rect)
+            // 修边后独立窗口截图仍是原尺寸，必须裁冻结屏幕，不能缩放原窗口的透明蒙版。
+            let detected = DetectedWindow(name: name, windowID: windowID, layer: layer, frame: rect,
+                                          requiresCompositedScreenBackdrop: rect != windowFrame)
 
             guard detected.isSelectableCaptureTarget else { return nil }
             return detected
         }
 
         return .success(detectedWindows)
+    }
+
+    static func captureFrame(
+        layer: Int, windowFrame: CGRect, contentFrame: CGRect?,
+        role: String, subrole: String? = nil
+    ) -> CGRect {
+        let isDialog = (layer == normalLayer || panelLayers.contains(layer))
+            && role == kAXWindowRole as String
+            && (subrole == kAXDialogSubrole as String || subrole == kAXSystemDialogSubrole as String)
+        guard isDialog, let contentFrame,
+              contentFrame.origin.x.isFinite, contentFrame.origin.y.isFinite,
+              contentFrame.width.isFinite, contentFrame.height.isFinite,
+              contentFrame.width > 0, contentFrame.height > 0,
+              windowFrame.insetBy(dx: -1, dy: -1).contains(contentFrame) else { return windowFrame }
+        // 独立对话框可能带透明留白，普通窗口及宿主内的 sheet 不能按子控件裁小。
+        return contentFrame
+    }
+
+    static func matchingWindowID(
+        at point: CGPoint, ownerPID: pid_t, in infoList: [[String: Any]]
+    ) -> CGWindowID? {
+        // 主窗口中心也可能被同进程对话框盖住，只有最前方对应的窗口才能使用该边界。
+        for info in infoList {
+            guard info[kCGWindowOwnerPID as String] as? pid_t == ownerPID,
+                  (info[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                  let layer = info[kCGWindowLayer as String] as? Int,
+                  let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: bounds), rect.contains(point),
+                  let windowID = info[kCGWindowNumber as String] as? CGWindowID else { continue }
+            if DetectedWindow(name: "", windowID: windowID, layer: layer, frame: rect).isSelectableCaptureTarget {
+                return windowID
+            }
+        }
+        return nil
+    }
+
+    private static func accessibilityBounds(
+        in windowFrame: CGRect, ownerPID: pid_t
+    ) -> (frame: CGRect, role: String, subrole: String?)? {
+        let root = AXUIElementCreateApplication(ownerPID)
+        AXUIElementSetMessagingTimeout(root, 0.05)
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(
+            root, Float(windowFrame.midX), Float(windowFrame.midY), &hit
+        ) == .success, var element = hit else { return nil }
+
+        // 辅助功能由其他进程响应，限制遍历深度和消息等待，失败时继续使用原窗口边界
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.15
+        for _ in 0..<8 {
+            guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
+            AXUIElementSetMessagingTimeout(element, 0.05)
+            var pid: pid_t = 0
+            guard AXUIElementGetPid(element, &pid) == .success, pid == ownerPID else { return nil }
+            var role: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role) == .success else {
+                return nil
+            }
+            let roleName = role as? String ?? ""
+            if roleName == kAXSheetRole as String || roleName == kAXMenuRole as String { return nil }
+            if roleName == kAXWindowRole as String {
+                var subroleValue: CFTypeRef?
+                AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subroleValue)
+                let subrole = subroleValue as? String
+                if subrole != kAXDialogSubrole as String && subrole != kAXSystemDialogSubrole as String {
+                    return nil
+                }
+                var positionValue: CFTypeRef?
+                var sizeValue: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &positionValue) == .success,
+                      AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeValue) == .success,
+                      let positionValue, let sizeValue,
+                      CFGetTypeID(positionValue) == AXValueGetTypeID(),
+                      CFGetTypeID(sizeValue) == AXValueGetTypeID() else { return nil }
+                let position = unsafeBitCast(positionValue, to: AXValue.self)
+                let size = unsafeBitCast(sizeValue, to: AXValue.self)
+                var point = CGPoint.zero
+                var dimensions = CGSize.zero
+                guard AXValueGetType(position) == .cgPoint, AXValueGetType(size) == .cgSize,
+                      AXValueGetValue(position, .cgPoint, &point),
+                      AXValueGetValue(size, .cgSize, &dimensions) else { return nil }
+                return (CGRect(origin: point, size: dimensions), roleName, subrole)
+            }
+            var parent: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, kAXParentAttribute as CFString, &parent) == .success,
+                  let parent, CFGetTypeID(parent) == AXUIElementGetTypeID() else { return nil }
+            element = unsafeBitCast(parent, to: AXUIElement.self)
+        }
+        return nil
     }
 
     static func captureFrame(layer: Int, windowFrame: CGRect, menuFrame: CGRect?) -> CGRect {
