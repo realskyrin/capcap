@@ -169,6 +169,38 @@ enum EditorToolbarPlacement {
         return rect
     }
 
+    static func fullScreenToolbarFrames(
+        in bounds: NSRect,
+        primarySize: NSSize?,
+        sideSize: NSSize?
+    ) -> (primary: NSRect?, side: NSRect?) {
+        let inset: CGFloat = 16
+        let area = bounds.insetBy(dx: inset, dy: inset)
+        let primary = primarySize.map { preferredSize in
+            let size = fittedToolbarSize(preferredSize, in: area)
+            return aligned(NSRect(x: area.midX - size.width / 2, y: area.minY,
+                                  width: size.width, height: size.height), in: area)
+        }
+        let side = sideSize.map { preferredSize in
+            var sideArea = area
+            if let primary {
+                sideArea.origin.y = primary.maxY + inset
+                sideArea.size.height = area.maxY - sideArea.minY
+            }
+            let size = fittedToolbarSize(preferredSize, in: sideArea)
+            return aligned(NSRect(x: area.maxX - size.width, y: area.midY - size.height / 2,
+                                  width: size.width, height: size.height), in: sideArea)
+        }
+        return (primary, side)
+    }
+
+    private static func fittedToolbarSize(_ size: NSSize, in bounds: NSRect) -> NSSize {
+        let width = max(1, floor(bounds.maxX) - ceil(bounds.minX))
+        let height = max(1, floor(bounds.maxY) - ceil(bounds.minY))
+        let scale = min(1, width / size.width, height / size.height)
+        return NSSize(width: size.width * scale, height: size.height * scale)
+    }
+
     /// 为固定工具栏、两行属性控件和侧栏留出空间，长图不覆盖操作区
     static func fullScreenWorkspaceRect(
         in bounds: NSRect,
@@ -611,7 +643,6 @@ class EditWindowController {
         if !layout.primary.isEmpty {
             let tv = ToolbarView(items: layout.primary, orientation: .horizontal)
             wireToolbarCallbacks(tv)
-            tv.frame = toolbarRect(in: hostSelectionView.bounds, size: tv.preferredSize)
             styleFloatingHUD(tv)
             self.toolbarView = tv
             hostSelectionView.addSubview(tv)
@@ -620,11 +651,6 @@ class EditWindowController {
         if !layout.side.isEmpty {
             let sv = ToolbarView(items: layout.side, orientation: .vertical)
             wireToolbarCallbacks(sv)
-            sv.frame = sideToolbarRect(
-                in: hostSelectionView.bounds,
-                size: sv.preferredSize,
-                avoiding: toolbarView?.frame
-            )
             styleFloatingHUD(sv)
             self.sideToolbarView = sv
             hostSelectionView.addSubview(sv)
@@ -1498,19 +1524,27 @@ class EditWindowController {
         // mouse coordinates, feeding a new value back into the layout again.
         guard !isAdjustingBeautifyShadowSize else { return }
         guard let hostSelectionView else { return }
-        if let toolbarView {
-            toolbarView.frame = toolbarRect(
-                in: hostSelectionView.bounds,
-                size: toolbarView.preferredSize
-            )
+        let frames: (primary: NSRect?, side: NSRect?)
+        if isFullScreenImageEditor {
+            frames = fullScreenToolbarFrames
+        } else {
+            let bounds = hostSelectionView.bounds
+            let referenceRect = outerVisualRect(in: bounds)
+            let primary = toolbarView.map {
+                EditorToolbarPlacement.primaryToolbarRect(
+                    referenceRect: referenceRect, in: bounds, size: $0.preferredSize,
+                    topSafeInset: screen.safeAreaInsets.top
+                )
+            }
+            let side = sideToolbarView.map {
+                EditorToolbarPlacement.sideToolbarRect(
+                    referenceRect: referenceRect, in: bounds, size: $0.preferredSize, avoiding: primary
+                )
+            }
+            frames = (primary, side)
         }
-        if let sideToolbarView {
-            sideToolbarView.frame = sideToolbarRect(
-                in: hostSelectionView.bounds,
-                size: sideToolbarView.preferredSize,
-                avoiding: toolbarView?.frame
-            )
-        }
+        if let primary = frames.primary { toolbarView?.setPresentationFrame(primary) }
+        if let side = frames.side { sideToolbarView?.setPresentationFrame(side) }
         updateSubToolbarPosition()
         if isBeautifyActive,
            let toolbarFrame = subToolbarAnchorFrame,
@@ -1675,6 +1709,14 @@ class EditWindowController {
         )
     }
 
+    private var fullScreenToolbarFrames: (primary: NSRect?, side: NSRect?) {
+        EditorToolbarPlacement.fullScreenToolbarFrames(
+            in: fullScreenEditorBounds,
+            primarySize: toolbarView?.preferredSize,
+            sideSize: sideToolbarView?.preferredSize
+        )
+    }
+
     /// 全屏布局只改变呈现比例，底图和标注仍保留原始逻辑坐标
     private func layoutFullScreenImageEditor(preservingScrollOrigin scrollOrigin: NSPoint? = nil) {
         guard let canvasView, let image = canvasView.previewImage,
@@ -1690,10 +1732,11 @@ class EditWindowController {
             fullScreenBackgroundView = background
         }
 
+        let toolbarFrames = fullScreenToolbarFrames
         let workspace = EditorToolbarPlacement.fullScreenWorkspaceRect(
             in: fullScreenEditorBounds,
-            primaryToolbarHeight: toolbarView?.preferredSize.height ?? 0,
-            sideToolbarWidth: sideToolbarView?.preferredSize.width ?? 0
+            primaryToolbarHeight: toolbarFrames.primary?.height ?? 0,
+            sideToolbarWidth: toolbarFrames.side?.width ?? 0
         )
         let layout = EditorToolbarPlacement.fullScreenImageLayout(
             imageSize: canvasView.imageRotation.orientedSize(image.size),
@@ -3526,47 +3569,6 @@ class EditWindowController {
         hostSelectionView?.needsDisplay = true
     }
 
-    private func toolbarRect(in bounds: NSRect, size: NSSize) -> NSRect {
-        if isFullScreenImageEditor {
-            let area = fullScreenEditorBounds
-            return EditorToolbarPlacement.aligned(NSRect(x: area.midX - size.width / 2, y: area.minY + 16,
-                          width: size.width, height: size.height), in: area)
-        }
-        return EditorToolbarPlacement.primaryToolbarRect(
-            referenceRect: outerVisualRect(in: bounds),
-            in: bounds,
-            size: size,
-            topSafeInset: screen.safeAreaInsets.top
-        )
-    }
-
-    /// Frame for the vertical side toolbar. Prefers the right of the
-    /// selection, flips to the left when there's no room, and aligns its
-    /// bottom edge with the selection.
-    ///
-    /// `avoiding` is the primary toolbar's frame, when it exists. The two
-    /// bars are positioned independently against their own preferred
-    /// anchors, so for a small selection near a screen edge the side
-    /// toolbar can dip into the horizontal bar's row. When that happens we
-    /// slide the side toolbar clear of the primary toolbar's band.
-    private func sideToolbarRect(
-        in bounds: NSRect,
-        size: NSSize,
-        avoiding primaryFrame: NSRect? = nil
-    ) -> NSRect {
-        if isFullScreenImageEditor {
-            let area = fullScreenEditorBounds
-            return EditorToolbarPlacement.aligned(NSRect(x: area.maxX - size.width - 16, y: area.midY - size.height / 2,
-                          width: size.width, height: size.height), in: area)
-        }
-        return EditorToolbarPlacement.sideToolbarRect(
-            referenceRect: outerVisualRect(in: bounds),
-            in: bounds,
-            size: size,
-            avoiding: primaryFrame
-        )
-    }
-
     private func subToolbarRect(
         width: CGFloat,
         height: CGFloat,
@@ -3578,7 +3580,7 @@ class EditWindowController {
             let area = fullScreenEditorBounds
             return EditorToolbarPlacement.aligned(NSRect(
                 x: max(area.minX + 8, min(area.midX - width / 2, area.maxX - width - 8)),
-                y: area.minY + 24 + (toolbarView?.preferredSize.height ?? 0) + offset,
+                y: area.minY + 24 + (toolbarView?.frame.height ?? 0) + offset,
                 width: width, height: height
             ), in: area)
         }
@@ -3777,6 +3779,12 @@ class ToolbarView: NSView {
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    func setPresentationFrame(_ frame: NSRect) {
+        self.frame = frame
+        // Keep the buttons in the same local coordinates so AppKit scales drawing and hit testing together.
+        setBoundsSize(preferredSize)
+    }
 
     func updateSelection(tool: EditTool) {
         for (id, view) in buttons {

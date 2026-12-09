@@ -275,6 +275,37 @@ final class FullScreenEditorLayoutTests: XCTestCase {
         return NSImage(cgImage: try XCTUnwrap(context.makeImage()), size: size)
     }
 
+    @MainActor
+    func testFullScreenToolbarKeepsEveryButtonInsideANarrowDisplay() throws {
+        _ = NSApplication.shared
+        let bounds = NSRect(x: 8, y: 24, width: 1_024, height: 768)
+        let host = NSView(frame: NSRect(origin: .zero, size: NSSize(width: bounds.maxX, height: bounds.maxY)))
+        let layout = ToolbarLayout.default
+        let primary = ToolbarView(items: layout.primary, orientation: .horizontal)
+        let side = ToolbarView(items: layout.side, orientation: .vertical)
+        host.addSubview(primary)
+        host.addSubview(side)
+
+        let frames = EditorToolbarPlacement.fullScreenToolbarFrames(
+            in: bounds, primarySize: primary.preferredSize, sideSize: side.preferredSize
+        )
+        primary.setPresentationFrame(try XCTUnwrap(frames.primary))
+        side.setPresentationFrame(try XCTUnwrap(frames.side))
+
+        XCTAssertGreaterThan(primary.preferredSize.width, bounds.width)
+        XCTAssertLessThan(primary.frame.width, primary.preferredSize.width)
+        XCTAssertEqual(side.frame.size, side.preferredSize)
+        XCTAssertFalse(primary.frame.intersects(side.frame))
+        for toolbar in [primary, side] {
+            XCTAssertTrue(bounds.contains(toolbar.frame))
+            for button in toolbar.subviews {
+                let frameInHost = toolbar.convert(button.frame, to: host)
+                XCTAssertTrue(toolbar.frame.contains(frameInHost))
+                XCTAssertGreaterThan(frameInHost.width, 0)
+            }
+        }
+    }
+
     func testWorkspaceReservesBottomControlsAndSideToolbarOnSelectedDisplay() {
         let bounds = NSRect(x: -1_440, y: 200, width: 1_440, height: 900)
         let workspace = EditorToolbarPlacement.fullScreenWorkspaceRect(
