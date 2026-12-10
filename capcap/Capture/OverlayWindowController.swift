@@ -673,12 +673,21 @@ class OverlayWindowController {
             )
         case .failure(let displayID, _):
             failedSnapshotDisplayIDs.insert(displayID)
+            if expectedSnapshotDisplayIDs.isSubset(of: failedSnapshotDisplayIDs) {
+                finishSelectionCaptureFailure()
+                return
+            }
             resumePendingSelectionIfReady()
             focusSensitiveSnapshotResolved(displayID: displayID)
             finishDeferredPresentationIfReady(
                 generation: generation
             )
         case .finished:
+            // 采集超时也可能只发出结束事件；没有任何屏幕像素时，继续显示选区无法生成截图。
+            guard !screenSnapshots.isEmpty else {
+                finishSelectionCaptureFailure()
+                return
+            }
             snapshotDeadline?.cancel()
             snapshotDeadline = nil
             snapshotCaptureFinished = true
@@ -802,9 +811,7 @@ class OverlayWindowController {
             }
         }
 
-        // The transparent selection shell is deliberately created without
-        // waiting for frozen pixels. Until a snapshot arrives, AppKit simply
-        // reveals the live desktop through the clear panel.
+        let isPickingOnDesktop = presetImage == nil && suspendedDraft == nil
         for screen in NSScreen.screens {
             let displayID = screen.deviceDescription[
                 NSDeviceDescriptionKey("NSScreenNumber")
@@ -814,7 +821,8 @@ class OverlayWindowController {
             let surfacePresentationToken = window.surfacePresentationToken
             window.level = windowDetector.overlayWindowLevel
             window.isOpaque = false
-            window.backgroundColor = .clear
+            // 窗口服务器会让完全透明的像素穿透鼠标。首帧到达前，桌面和悬停框内部也要能开始拖选。
+            window.backgroundColor = isPickingOnDesktop ? NSColor(white: 0, alpha: 0.01) : .clear
             window.ignoresMouseEvents = false
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             window.sharingType = OverlayPanelPool.overlaySharingType
@@ -999,7 +1007,7 @@ class OverlayWindowController {
             self?.cancel()
         }
 
-        if presetImage == nil, suspendedDraft == nil {
+        if isPickingOnDesktop {
             NSCursor.crosshair.push()
             cursorWasPushed = true
             if !pendingFocusSensitiveForegroundClaim
@@ -1770,6 +1778,8 @@ extension OverlayWindowController: SelectionViewDelegate {
     }
 
     private func lockSelectionForCompletion(activeWindow: NSWindow) {
+        // 编辑和滚动截图有自己的透明区域，保底接收鼠标的背景只用于初次框选。
+        activeWindow.backgroundColor = .clear
         for case let selectionView as SelectionView in windows.compactMap(\.contentView) {
             selectionView.selectionLocked = true
         }

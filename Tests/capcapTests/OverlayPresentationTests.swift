@@ -183,6 +183,10 @@ final class OverlayPresentationTests: XCTestCase {
 
         XCTAssertTrue(controller.isOverlayPresented)
         XCTAssertTrue(controller.isSelectionInteractive)
+        for panel in controller.activeSelectionViews.compactMap(\.window) {
+            XCTAssertFalse(panel.ignoresMouseEvents)
+            XCTAssertGreaterThan(panel.backgroundColor.alphaComponent, 0)
+        }
         XCTAssertLessThan(elapsed, 0.1)
         XCTAssertEqual(provider.captureCount, 1)
         XCTAssertTrue(captureStartedBeforePresentation)
@@ -1020,6 +1024,7 @@ final class OverlayPresentationTests: XCTestCase {
 
         XCTAssertTrue(controller.isWaitingForSnapshot)
         XCTAssertFalse(controller.hasActiveEditor)
+        XCTAssertEqual(selectionView.window?.backgroundColor, .clear)
 
         provider.emit(.image(displayID: displayID, image: makeImage()))
         drainMainRunLoop()
@@ -1111,7 +1116,7 @@ final class OverlayPresentationTests: XCTestCase {
         XCTAssertEqual(provider.cancellationCount, 1)
     }
 
-    func testFinishedWithoutSelectedDisplaySnapshotFailsExplicitly() throws {
+    func testFinishedWithoutAnySnapshotClosesOverlayBeforeFirstClick() throws {
         _ = NSApplication.shared
         let provider = ControlledScreenSnapshotProvider()
         var completionCount = 0
@@ -1119,19 +1124,42 @@ final class OverlayPresentationTests: XCTestCase {
             completionCount += 1
         }
         controller.activate()
+        let displayID = try XCTUnwrap(provider.targets.first?.displayID)
         provider.emit(.finished)
         drainMainRunLoop()
 
-        let selectionView = try XCTUnwrap(controller.activeSelectionViews.first)
-        controller.selectionDidComplete(
-            rect: selectionRect(in: selectionView),
-            inView: selectionView,
-            isWindowSelection: false,
-            windowID: nil
-        )
-
         XCTAssertTrue(controller.isCaptureSessionEnded)
+        XCTAssertFalse(controller.isOverlayPresented)
+        provider.emit(.image(displayID: displayID, image: makeImage()))
+        drainMainRunLoop()
+        XCTAssertEqual(controller.appliedSnapshotCount, 0)
         XCTAssertEqual(completionCount, 1)
+    }
+
+    func testOtherDisplayFailureKeepsSuccessfulDisplaySelectable() throws {
+        _ = NSApplication.shared
+        let provider = ControlledScreenSnapshotProvider()
+        let controller = OverlayWindowController(
+            snapshotProvider: provider, windowSnapshotLoader: { _ in .success([]) },
+            focusSensitiveDisplaysProvider: { _ in [] }, onComplete: { _ in }
+        )
+        defer { controller.cancel() }
+        controller.activate()
+        guard provider.targets.count > 1 else { throw XCTSkip("需要两块显示器") }
+        let view = try XCTUnwrap(controller.activeSelectionViews.first)
+        let displayID = try XCTUnwrap(view.window?.screen?.deviceDescription[
+            NSDeviceDescriptionKey("NSScreenNumber")
+        ] as? CGDirectDisplayID)
+        for target in provider.targets where target.displayID != displayID {
+            provider.emit(.failure(displayID: target.displayID, error: TestCaptureError.failed))
+        }
+        provider.emit(.image(displayID: displayID, image: makeImage()))
+        provider.emit(.finished)
+        drainMainRunLoop()
+
+        controller.selectionDidComplete(rect: selectionRect(in: view), inView: view, isWindowSelection: false, windowID: nil)
+        XCTAssertTrue(controller.hasActiveEditor)
+        XCTAssertFalse(controller.isCaptureSessionEnded)
     }
 
     func testCancelDiscardsLateSnapshotCallback() throws {
