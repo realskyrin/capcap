@@ -127,6 +127,7 @@ class SelectionView: NSView {
 
     /// Set by OverlayWindowController so the view can detect windows under the cursor.
     var windowDetector: WindowDetector?
+    var captureDisplays = [ScreenSnapshotTarget]()
 
     /// The window rect currently highlighted under the cursor (view coordinates).
     /// This is clipped to the overlay's visible bounds so the hover cutout
@@ -295,6 +296,8 @@ class SelectionView: NSView {
 
         // On a highlighted window: defer confirmation until mouseUp.
         // If the user drags past the threshold, fall through to free-form drawing.
+        // 移动事件可能合并或尚未投递，点击必须用按下这一刻的位置重新命中。
+        if state == .idle, !selectionLocked { updateWindowHover(with: event) }
         if state == .idle, let hoverRect = hoverWindowRect {
             pendingWindowRect = hoverWindowFullRect ?? hoverRect
             pendingWindowID = hoverWindowID
@@ -506,8 +509,13 @@ class SelectionView: NSView {
         }
     }
 
+    override func mouseExited(with event: NSEvent) {
+        if state == .idle { clearHover() }
+    }
+
     override func mouseEntered(with event: NSEvent) {
         guard selectionInteractionEnabled else { return }
+        if state == .idle, !selectionLocked { updateWindowHover(with: event) }
         updateCursor(at: convert(event.locationInWindow, from: nil))
     }
 
@@ -556,6 +564,7 @@ class SelectionView: NSView {
         let primaryHeight = NSScreen.screens[0].frame.height
         let cgPoint = CGPoint(x: screenPoint.x, y: primaryHeight - screenPoint.y)
 
+        guard screen.frame.contains(screenPoint) else { clearHover(); return }
         if let detected = detector.windowAt(cgPoint: cgPoint) {
             // Convert CG window frame → AppKit screen coords → view coords
             let appKitY = primaryHeight - detected.frame.origin.y - detected.frame.height
@@ -732,7 +741,18 @@ class SelectionView: NSView {
     }
 
     func drawSizeLabel(context: CGContext, rect: NSRect, text: String? = nil) {
-        let text = text ?? "\(Int(rect.width)) x \(Int(rect.height))"
+        let logicalRect = state == .idle ? (hoverWindowFullRect ?? rect) : (selectionRect ?? rect)
+        var pixels = convertToBacking(logicalRect).integral.size
+        if let window, let primaryHeight = NSScreen.screens.first?.frame.height {
+            let screen = window.convertToScreen(convert(logicalRect, to: nil))
+            let global = CGRect(x: screen.minX, y: primaryHeight - screen.maxY, width: screen.width, height: screen.height)
+            // 跨屏时标签和冻结拼图使用同一输出像素网格，悬停时量完整弹窗而非本屏露出的部分。
+            if let display = captureDisplays.filter({ $0.bounds.intersects(global) }).max(by: { $0.scale < $1.scale }) {
+                pixels = ScreenCapturer.pixelRect(global, relativeTo: display.bounds.origin,
+                                                  scaleX: display.scale, scaleY: display.scale).size
+            }
+        }
+        let text = text ?? "\(Int(pixels.width)) x \(Int(pixels.height))"
         let attrs: [NSAttributedString.Key: Any] = [
             .foregroundColor: NSColor.white,
             .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)

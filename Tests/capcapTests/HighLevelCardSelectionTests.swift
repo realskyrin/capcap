@@ -39,33 +39,10 @@ final class HighLevelCardSelectionTests: XCTestCase {
         let card = detector.windowAt(cgPoint: CGPoint(x: cardFrame.midX, y: cardFrame.midY))
         XCTAssertEqual(card?.windowID, 7054)
         XCTAssertEqual(card?.frame, cardFrame)
-        XCTAssertTrue(detector.usesCompositedScreenBackdrop(forWindowID: 7054))
+        XCTAssertEqual(card?.usesCompositedScreenBackdrop, true)
         // 卡片之外仍命中下方普通窗口，父级全屏窗口不应吞掉其余屏幕
         XCTAssertEqual(detector.windowAt(cgPoint: CGPoint(x: 100, y: 100))?.windowID, 42)
-        XCTAssertFalse(detector.usesCompositedScreenBackdrop(forWindowID: 42))
-    }
-
-    func testExternalHighLevelWindowsFreezeBeforePresentationWithoutForegroundOwnership() {
-        let ownPID = ProcessInfo.processInfo.processIdentifier
-        let externalPID: pid_t = ownPID == 42 ? 43 : 42
-        let otherForegroundApp = WindowDetector.FocusOwner(pid: 91, isRegularApp: true)
-        let screenSaverLayer = Int(CGWindowLevelForKey(.screenSaverWindow))
-
-        // 连接卡片不一定取得前台焦点，没有前台应用时也不能提前遮住原始画面
-        XCTAssertTrue(WindowDetector.isFocusSensitive(
-            layer: screenSaverLayer + 6, ownerPID: externalPID, focusOwner: otherForegroundApp
-        ))
-        XCTAssertTrue(WindowDetector.isFocusSensitive(
-            layer: screenSaverLayer + 6, ownerPID: externalPID, focusOwner: nil
-        ))
-        // 本应用的提示窗不能让下一轮截图等待自身，普通状态栏窗口也不受影响
-        XCTAssertFalse(WindowDetector.isFocusSensitive(
-            layer: screenSaverLayer + 4, ownerPID: ownPID, focusOwner: otherForegroundApp
-        ))
-        XCTAssertFalse(WindowDetector.isFocusSensitive(
-            layer: Int(CGWindowLevelForKey(.statusWindow)),
-            ownerPID: externalPID, focusOwner: otherForegroundApp
-        ))
+        XCTAssertEqual(detector.windowAt(cgPoint: CGPoint(x: 100, y: 100))?.usesCompositedScreenBackdrop, false)
     }
 
     func testOverlayLevelRisesAboveTransientParentAndResetsWithWindowSnapshot() {

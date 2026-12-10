@@ -1,7 +1,7 @@
 import AppKit
 import QuartzCore
 
-typealias WindowSnapshotLoader = @Sendable (CGFloat) -> Result<[DetectedWindow], WindowDetectionError>
+typealias WindowSnapshotLoader = @Sendable (WindowDetector.Inventory) -> Result<[DetectedWindow], WindowDetectionError>
 typealias WindowImageLoader = @Sendable (CGWindowID, NSSize) async throws -> NSImage?
 
 struct CaptureResult {
@@ -91,7 +91,13 @@ class OverlayWindowController {
     private let windowSnapshotLoader: WindowSnapshotLoader
     private let windowImageLoader: WindowImageLoader
     private let snapshotProvider: ScreenSnapshotProviding
-    private let focusSensitiveDisplaysProvider: ([ScreenSnapshotTarget]) -> Set<CGDirectDisplayID>
+    private let focusSensitiveDisplaysProvider: (([ScreenSnapshotTarget]) -> Set<CGDirectDisplayID>)?
+    private var inventory: WindowDetector.Inventory?
+    private var unstableWindowIDs = Set<CGWindowID>()
+    private var unstablePopupIDs = Set<CGWindowID>()
+    private var changesDuringFreeze = Set<CGWindowID>()
+    private var retriedWindowSnapshot = false
+    private var pendingPopupValidation: [DetectedWindow]?
     private let eventTrackingStateProvider: () -> Bool
     private let eventTrackingDismissal: () -> Void
     private let colorSamplerActiveProvider: () -> Bool
@@ -214,6 +220,7 @@ class OverlayWindowController {
         let displayID: CGDirectDisplayID
         let isWindowSelection: Bool
         let windowID: CGWindowID?
+        let target: DetectedWindow?
     }
 
     private struct PendingWindowCapture {
@@ -253,15 +260,11 @@ class OverlayWindowController {
         postCaptureAction: PostCaptureAction = .edit,
         triggerContext: CaptureTriggerContext = CaptureTriggerContext(source: .programmatic),
         snapshotProvider: ScreenSnapshotProviding = ScreenSnapshotProvider.shared,
-        windowSnapshotLoader: @escaping WindowSnapshotLoader = {
-            WindowDetector.snapshot(primaryScreenArea: $0)
-        },
+        windowSnapshotLoader: @escaping WindowSnapshotLoader = { WindowDetector.snapshot($0) },
         windowImageLoader: WindowImageLoader? = nil,
         snapshotTimeout: TimeInterval = 8,
         windowCaptureTimeout: TimeInterval = 2,
-        focusSensitiveDisplaysProvider: @escaping ([ScreenSnapshotTarget]) -> Set<CGDirectDisplayID> = {
-            WindowDetector.displaysWithFocusSensitiveWindows(in: $0)
-        },
+        focusSensitiveDisplaysProvider: (([ScreenSnapshotTarget]) -> Set<CGDirectDisplayID>)? = nil,
         eventTrackingStateProvider: @escaping () -> Bool = {
             OverlayWindowController.isRunningEventTrackingMode
         },
@@ -322,8 +325,8 @@ class OverlayWindowController {
         self.postCaptureAction = .edit
         self.triggerContext = nil
         self.snapshotProvider = ScreenSnapshotProvider.shared
-        self.focusSensitiveDisplaysProvider = { WindowDetector.displaysWithFocusSensitiveWindows(in: $0) }
-        self.windowSnapshotLoader = { WindowDetector.snapshot(primaryScreenArea: $0) }
+        self.focusSensitiveDisplaysProvider = nil
+        self.windowSnapshotLoader = { WindowDetector.snapshot($0) }
         self.windowImageLoader = { windowID, pointSize in
             try await ScreenCapturer.captureWindowAsync(
                 windowID: windowID,
@@ -364,8 +367,8 @@ class OverlayWindowController {
         self.postCaptureAction = .edit
         self.triggerContext = nil
         self.snapshotProvider = ScreenSnapshotProvider.shared
-        self.focusSensitiveDisplaysProvider = { WindowDetector.displaysWithFocusSensitiveWindows(in: $0) }
-        self.windowSnapshotLoader = { WindowDetector.snapshot(primaryScreenArea: $0) }
+        self.focusSensitiveDisplaysProvider = nil
+        self.windowSnapshotLoader = { WindowDetector.snapshot($0) }
         self.windowImageLoader = { windowID, pointSize in
             try await ScreenCapturer.captureWindowAsync(
                 windowID: windowID,
@@ -441,9 +444,19 @@ class OverlayWindowController {
         pendingSelection = nil
         firstFrameReported = false
 
-        let targets = Self.snapshotTargets()
+        let targets = ScreenSnapshotTarget.current()
+        if presetImage == nil, suspendedDraft == nil {
+            let pointer = CGEvent(source: nil)?.location ?? .zero
+            inventory = WindowDetector.Inventory.read(displays: targets, pointer: pointer)
+                ?? WindowDetector.Inventory(entries: [], displays: targets, pointer: pointer)
+        }
+        unstableWindowIDs.removeAll()
+        unstablePopupIDs.removeAll()
+        changesDuringFreeze.removeAll()
+        pendingPopupValidation = nil
+        windowDetector.clear()
         pendingFocusSensitiveSnapshotDisplayIDs = shouldCaptureSnapshots
-            ? focusSensitiveDisplaysProvider(targets)
+            ? (focusSensitiveDisplaysProvider?(targets) ?? inventory?.sensitiveDisplays ?? [])
             : []
         pendingFocusSensitiveForegroundClaim = !pendingFocusSensitiveSnapshotDisplayIDs.isEmpty
         expectedSnapshotDisplayIDs = Set(targets.map(\.displayID))
@@ -453,6 +466,19 @@ class OverlayWindowController {
         deferredPresentationBlocker = shouldCaptureSnapshots
             ? presentationBlocker
             : nil
+        if shouldCaptureSnapshots, let presentationBlocker {
+            // 本应用的跟踪菜单可能开在另一块屏；无法归属时等所有屏冻结后再退出跟踪。
+            switch presentationBlocker {
+            case .eventTracking: pendingFocusSensitiveSnapshotDisplayIDs.formUnion(expectedSnapshotDisplayIDs)
+            case .applicationModal(let modal):
+                if let id = modal.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID {
+                    pendingFocusSensitiveSnapshotDisplayIDs.insert(id)
+                } else {
+                    pendingFocusSensitiveSnapshotDisplayIDs.formUnion(expectedSnapshotDisplayIDs)
+                }
+            }
+            pendingFocusSensitiveForegroundClaim = true
+        }
         triggerContext?.mark(.backgroundPreparationStarted)
 
         if shouldCaptureSnapshots {
@@ -460,7 +486,7 @@ class OverlayWindowController {
                 guard let displayID = screen.deviceDescription[
                     NSDeviceDescriptionKey("NSScreenNumber")
                 ] as? CGDirectDisplayID else { continue }
-                preparedOverlayPanels[displayID] = OverlayPanelPool.shared.lease(for: screen)
+                if preparedOverlayPanels[displayID] == nil { preparedOverlayPanels[displayID] = OverlayPanelPool.shared.lease(for: screen) }
             }
         }
         startWindowEnumeration(generation: generation)
@@ -504,19 +530,6 @@ class OverlayWindowController {
         }
     }
 
-    private static func snapshotTargets() -> [ScreenSnapshotTarget] {
-        NSScreen.screens.compactMap { screen in
-            guard let displayID = screen.deviceDescription[
-                NSDeviceDescriptionKey("NSScreenNumber")
-            ] as? CGDirectDisplayID else { return nil }
-            return ScreenSnapshotTarget(
-                displayID: displayID,
-                bounds: CGDisplayBounds(displayID),
-                scale: screen.backingScaleFactor
-            )
-        }
-    }
-
     private var shouldCaptureSnapshots: Bool {
         guard presetImage == nil, suspendedDraft == nil else { return false }
         if case .record = postCaptureAction { return false }
@@ -526,8 +539,7 @@ class OverlayWindowController {
     private func startWindowEnumeration(generation: Int) {
         guard presetImage == nil,
               suspendedDraft == nil,
-              let primaryFrame = NSScreen.screens.first?.frame else { return }
-        let primaryScreenArea = primaryFrame.width * primaryFrame.height
+              let inventory else { return }
 
         let snapshotLoader = windowSnapshotLoader
         let context = triggerContext
@@ -546,7 +558,7 @@ class OverlayWindowController {
             DispatchQueue.main.asyncAfter(deadline: .now() + snapshotTimeout, execute: deadline)
         }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let result = snapshotLoader(primaryScreenArea)
+            let result = snapshotLoader(inventory)
             context?.mark(.windowEnumerationReady)
             MainRunLoopScheduler.perform {
                 guard let self,
@@ -555,18 +567,72 @@ class OverlayWindowController {
                 self.triggerContext?.mark(.windowEnumerationApplied)
                 switch result {
                 case .success(let windows):
-                    self.windowDetector.apply(windows)
-                    for selectionView in self.selectionViewsByDisplayID.values {
-                        selectionView.refreshHoverAtCurrentMouseLocation()
+                    if self.retryPreparationIfNeeded(changed: self.changesDuringFreeze.subtracting(windows.filter(\.isTransientCard).map(\.windowID))) { return }
+                    let stable = windows.filter { !self.unstableWindowIDs.contains($0.windowID) }
+                    if self.focusSensitiveDisplaysProvider == nil, self.pendingFocusSensitiveWindowEnumeration,
+                       stable.contains(where: \.isTransientCard) {
+                        self.pendingPopupValidation = stable
+                        self.validatePopupsWhenFrozen(generation: generation)
+                        return
                     }
+                    self.applyWindowEnumeration(stable, generation: generation)
                 case .failure:
-                    break
+                    self.applyWindowEnumeration([], generation: generation)
                 }
-                self.pendingFocusSensitiveWindowEnumeration = false
-                self.windowEnumerationDeadline?.cancel()
-                self.windowEnumerationDeadline = nil
-                self.finishDeferredPresentationIfReady(generation: generation, force: self.snapshotCaptureFinished)
-                self.claimForegroundAfterFocusSensitiveSnapshotIfNeeded()
+            }
+        }
+    }
+
+    private func applyWindowEnumeration(_ detected: [DetectedWindow], generation: Int) {
+        windowDetector.apply(detected.filter {
+            !unstableWindowIDs.contains($0.windowID) && !($0.isTransientCard && unstablePopupIDs.contains($0.windowID))
+        })
+        // 枚举晚于浮层前置时也必须更新 WindowServer 的真实层级。
+        let level = windowDetector.overlayWindowLevel
+        windows.forEach { $0.level = level }
+        chipWindow?.level = level + 1
+        magnifierLensPanel?.level = level + 1
+        activeSelectionViews.forEach { $0.refreshHoverAtCurrentMouseLocation() }
+        pendingFocusSensitiveWindowEnumeration = false
+        windowEnumerationDeadline?.cancel()
+        windowEnumerationDeadline = nil
+        finishDeferredPresentationIfReady(generation: generation, force: snapshotCaptureFinished)
+        claimForegroundAfterFocusSensitiveSnapshotIfNeeded()
+    }
+
+    private func validatePopupsWhenFrozen(generation: Int) {
+        guard let detected = pendingPopupValidation, pendingFocusSensitiveSnapshotDisplayIDs.isEmpty,
+              let inventory else { return }
+        pendingPopupValidation = nil
+        let ids = Set(detected.filter(\.isTransientCard).map(\.windowID))
+        let pids = Set(inventory.entries.filter { ids.contains($0.id) }.map(\.pid))
+        let subset = WindowDetector.Inventory(entries: inventory.entries.filter { pids.contains($0.pid) },
+                                              displays: inventory.displays, pointer: inventory.pointer)
+        let loader = windowSnapshotLoader
+        let snapshots = screenSnapshots
+        let changedDuringFreeze = changesDuringFreeze
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            // 全屏外壳可能没有移动，里面的卡片和 AX 子弹窗仍会展开或关闭。冻结后再核对这些宿主。
+            let confirmed = (try? loader(subset).get()) ?? []
+            var changed = WindowDetector.changedPopupIDs(from: detected, to: confirmed, checking: ids).union(changedDuringFreeze)
+            var matched = [CGWindowID: Int]()
+            let originalCounts = Dictionary(grouping: detected.filter(\.isTransientCard), by: \.windowID).mapValues(\.count)
+            for (index, target) in detected.enumerated() {
+                guard let shape = target.silhouette, target.frame == shape.frame,
+                      !detected[..<index].contains(where: { $0.windowID != target.windowID && $0.frame.intersects(target.frame) }),
+                      let crop = ScreenCapturer.frozenImage(for: target.frame, displays: inventory.displays, snapshots: snapshots),
+                      let pixels = crop.cgImagePreservingBacking() else { continue }
+                if let matches = shape.matchesFrozenPixels(pixels) {
+                    if matches { matched[target.windowID, default: 0] += 1 }
+                    else { changed.insert(target.windowID) }
+                }
+            }
+            // 弹窗在冻结之后关闭或移动时，只要旧位置的所有主体都能对上冻结像素，就保留最初那一帧。
+            let inconsistent = changed.filter { matched[$0] == nil || matched[$0] != originalCounts[$0] }
+            MainRunLoopScheduler.perform {
+                guard let self, self.presentationGeneration == generation, !self.sessionEnded else { return }
+                if self.retryPreparationIfNeeded(changed: inconsistent, popupsOnly: true) { return }
+                self.applyWindowEnumeration(detected, generation: generation)
             }
         }
     }
@@ -578,7 +644,19 @@ class OverlayWindowController {
 
         switch event {
         case .image(let displayID, let image):
+            if reconcileWindowInventory(for: displayID) { return }
             screenSnapshots[displayID] = image
+            if let display = inventory?.displays.first(where: { $0.displayID == displayID }),
+               focusSensitiveDisplaysProvider == nil {
+                DispatchQueue.global(qos: .utility).async { [weak self] in
+                    let frames = FrozenPopupDetector.frames(in: image, display: display.bounds)
+                    MainRunLoopScheduler.perform {
+                        guard let self, self.presentationGeneration == generation, !self.sessionEnded else { return }
+                        self.windowDetector.setVisualFrames(frames, displayID: displayID)
+                        self.activeSelectionViews.forEach { $0.refreshHoverAtCurrentMouseLocation() }
+                    }
+                }
+            }
             if magnifierLensPanel != nil {
                 refreshMagnifierLensPanelContent()
             }
@@ -589,15 +667,13 @@ class OverlayWindowController {
                 )
             }
             focusSensitiveSnapshotResolved(displayID: displayID)
-            resumePendingSelectionIfReady(displayID: displayID)
+            resumePendingSelectionIfReady()
             finishDeferredPresentationIfReady(
                 generation: generation
             )
         case .failure(let displayID, _):
             failedSnapshotDisplayIDs.insert(displayID)
-            if pendingSelection?.displayID == displayID {
-                finishSelectionCaptureFailure()
-            }
+            resumePendingSelectionIfReady()
             focusSensitiveSnapshotResolved(displayID: displayID)
             finishDeferredPresentationIfReady(
                 generation: generation
@@ -607,13 +683,8 @@ class OverlayWindowController {
             snapshotDeadline = nil
             snapshotCaptureFinished = true
             pendingFocusSensitiveSnapshotDisplayIDs.removeAll()
-            if let pendingSelection {
-                resumePendingSelectionIfReady(displayID: pendingSelection.displayID)
-            }
-            if let pendingSelection,
-               screenSnapshots[pendingSelection.displayID] == nil {
-                finishSelectionCaptureFailure()
-            }
+            validatePopupsWhenFrozen(generation: generation)
+            resumePendingSelectionIfReady()
             finishDeferredPresentationIfReady(
                 generation: generation,
                 force: true
@@ -622,13 +693,44 @@ class OverlayWindowController {
         }
     }
 
+    /// 屏幕像素和 WindowServer 的几何来自两个 API。首次发现移动、关闭或层级更改时整批重取；
+    /// 如果重取期间仍在变化，仅保留稳定窗口，手动框选仍使用真实的冻结桌面。
+    @discardableResult
+    private func reconcileWindowInventory(for displayID: CGDirectDisplayID) -> Bool {
+        guard focusSensitiveDisplaysProvider == nil, let inventory,
+              let display = inventory.displays.first(where: { $0.displayID == displayID }),
+              let current = WindowDetector.Inventory.read(displays: inventory.displays, pointer: inventory.pointer) else { return false }
+        let visible = Set((inventory.entries + current.entries).filter { $0.frame.intersects(display.bounds) }.map(\.id))
+        let changed = inventory.changedIDs(comparedTo: current).intersection(visible)
+        if windows.isEmpty, pendingFocusSensitiveWindowEnumeration {
+            changesDuringFreeze.formUnion(changed)
+            return false
+        }
+        return retryPreparationIfNeeded(changed: changed)
+    }
+
+    private func retryPreparationIfNeeded(changed: Set<CGWindowID>, popupsOnly: Bool = false) -> Bool {
+        guard !changed.isEmpty else { return false }
+        if !retriedWindowSnapshot, windows.isEmpty {
+            retriedWindowSnapshot = true
+            snapshotCancellation?()
+            snapshotDeadline?.cancel()
+            beginOverlaySession()
+            return true
+        }
+        if popupsOnly { unstablePopupIDs.formUnion(changed) } else { unstableWindowIDs.formUnion(changed) }
+        windowDetector.remove(windowIDs: changed, popupsOnly: popupsOnly)
+        return false
+    }
+
     private func finishDeferredPresentationIfReady(
         generation: Int,
         force: Bool = false
     ) {
         guard let presentationBlocker = deferredPresentationBlocker,
               generation == presentationGeneration,
-              !sessionEnded, !pendingFocusSensitiveWindowEnumeration else { return }
+              !sessionEnded, !pendingFocusSensitiveWindowEnumeration,
+              pendingFocusSensitiveSnapshotDisplayIDs.isEmpty else { return }
         // 关闭本应用的菜单也会改变窗口列表，必须与浮层一样等待枚举及目标屏幕像素。
         if !force,
            let firstFrameTargetDisplayID,
@@ -723,6 +825,7 @@ class OverlayWindowController {
             selectionView.mayActivateAppForCursor = !pendingFocusSensitiveForegroundClaim
             selectionView.delegate = self
             selectionView.windowDetector = windowDetector
+            selectionView.captureDisplays = inventory?.displays ?? []
             selectionView.aspectRatio = usesAspectRatioSelection ? Self.persistedSelectionAspectRatio : nil
             selectionView.onFirstDrawCompleted = { [weak self] in
                 self?.recordFirstDraw(generation: generation)
@@ -934,9 +1037,8 @@ class OverlayWindowController {
     private func focusSensitiveSnapshotResolved(displayID: CGDirectDisplayID) {
         guard pendingFocusSensitiveSnapshotDisplayIDs.remove(displayID) != nil,
               pendingFocusSensitiveSnapshotDisplayIDs.isEmpty else { return }
-        if let pendingSelection {
-            resumePendingSelectionIfReady(displayID: pendingSelection.displayID)
-        }
+        validatePopupsWhenFrozen(generation: presentationGeneration)
+        resumePendingSelectionIfReady()
         claimForegroundAfterFocusSensitiveSnapshotIfNeeded()
     }
 
@@ -1403,6 +1505,9 @@ class OverlayWindowController {
         pendingFocusSensitiveWindowEnumeration = false
         deferredPresentationBlocker = nil
         firstFrameTargetDisplayID = nil
+        inventory = nil
+        pendingPopupValidation = nil
+        windowDetector.clear()
         activeSelectionView = nil
         activeScreen = nil
         activeEditorContext = nil
@@ -1651,27 +1756,17 @@ extension OverlayWindowController: SelectionViewDelegate {
             selectionView: selectionView,
             displayID: displayID,
             isWindowSelection: isWindowSelection,
-            windowID: windowID
+            windowID: windowID,
+            target: windowID.flatMap { windowDetector.target(id: $0, frame: cgRect) }
         )
 
         guard shouldCaptureSnapshots else {
             completeInitialSelection(request, preSnapshot: nil)
             return
         }
-        if let snapshot = screenSnapshots[displayID],
-           pendingFocusSensitiveSnapshotDisplayIDs.isEmpty {
-            completeInitialSelection(request, preSnapshot: snapshot)
-            return
-        }
-        guard expectedSnapshotDisplayIDs.contains(displayID),
-              !failedSnapshotDisplayIDs.contains(displayID),
-              !snapshotCaptureFinished else {
-            finishSelectionCaptureFailure()
-            return
-        }
-
         selectionView.selectionInteractionEnabled = false
         pendingSelection = request
+        resumePendingSelectionIfReady()
     }
 
     private func lockSelectionForCompletion(activeWindow: NSWindow) {
@@ -1687,11 +1782,28 @@ extension OverlayWindowController: SelectionViewDelegate {
         }
     }
 
-    private func resumePendingSelectionIfReady(displayID: CGDirectDisplayID) {
-        guard pendingFocusSensitiveSnapshotDisplayIDs.isEmpty else { return }
-        guard let request = pendingSelection,
-              request.displayID == displayID,
-              let snapshot = screenSnapshots[displayID] else { return }
+    private func popupTarget(for request: PendingSelection) -> DetectedWindow? {
+        guard request.isWindowSelection, let target = request.target else { return nil }
+        if target.usesCompositedScreenBackdrop { return target }
+        // 整个窗口在桌面上跨屏可见时用全体冻结像素，混合倍率的尺寸提示与成图一致。
+        let parts = inventory?.displays.filter { $0.bounds.intersects(request.captureRect) } ?? []
+        return parts.count > 1 && WindowDetector.visibleFrame(target.frame, in: parts) == target.frame ? target : nil
+    }
+
+    private func resumePendingSelectionIfReady() {
+        guard pendingFocusSensitiveSnapshotDisplayIDs.isEmpty, let request = pendingSelection else { return }
+        var required: Set<CGDirectDisplayID> = [request.displayID]
+        if popupTarget(for: request) != nil, let inventory {
+            required.formUnion(inventory.displays.filter { $0.bounds.intersects(request.captureRect) }.map(\.displayID))
+        }
+        guard required.isSubset(of: expectedSnapshotDisplayIDs), required.isDisjoint(with: failedSnapshotDisplayIDs) else {
+            finishSelectionCaptureFailure()
+            return
+        }
+        guard required.isSubset(of: screenSnapshots.keys), let snapshot = screenSnapshots[request.displayID] else {
+            if snapshotCaptureFinished { finishSelectionCaptureFailure() }
+            return
+        }
         pendingSelection = nil
         request.selectionView.selectionInteractionEnabled = true
         completeInitialSelection(request, preSnapshot: snapshot)
@@ -1702,6 +1814,21 @@ extension OverlayWindowController: SelectionViewDelegate {
         preSnapshot: CGImage?
     ) {
         guard !sessionEnded else { return }
+        if postCaptureAction == .record {
+            presentInitialSelection(request, preSnapshot: nil, windowBaseImage: nil)
+            return
+        }
+        if let target = popupTarget(for: request), let inventory {
+            guard let crop = ScreenCapturer.frozenImage(for: request.captureRect, displays: inventory.displays,
+                                                        snapshots: screenSnapshots) else {
+                finishSelectionCaptureFailure()
+                return
+            }
+            // 修边后的弹窗不能使用整个父窗口的蒙版，也不能人为补成固定圆角。
+            let image = target.silhouette?.applying(to: crop, captureRect: request.captureRect) ?? crop
+            presentInitialSelection(request, preSnapshot: preSnapshot, windowBaseImage: image)
+            return
+        }
         if let windowID = directWindowCaptureID(for: request, preSnapshot: preSnapshot) {
             startWindowCapture(
                 windowID: windowID,
@@ -1718,10 +1845,6 @@ extension OverlayWindowController: SelectionViewDelegate {
         preSnapshot: CGImage?
     ) -> CGWindowID? {
         guard request.isWindowSelection, let windowID = request.windowID else { return nil }
-        if preSnapshot != nil,
-           windowDetector.usesCompositedScreenBackdrop(forWindowID: windowID) {
-            return nil
-        }
         // Display-filling windows deliberately use the frozen screen pixels
         // and synthesized corners. Their independent image cannot contribute
         // an alpha mask, so do not wait for a capture that would be discarded.

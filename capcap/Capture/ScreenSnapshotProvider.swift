@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import ScreenCaptureKit
@@ -6,6 +7,18 @@ struct ScreenSnapshotTarget: Sendable {
     let displayID: CGDirectDisplayID
     let bounds: CGRect
     let scale: CGFloat
+    var menuBarHeight: CGFloat = 24
+    var menuBarBounds: CGRect {
+        CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: menuBarHeight)
+    }
+
+    static func current() -> [Self] {
+        NSScreen.screens.compactMap { screen in
+            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID else { return nil }
+            return Self(displayID: id, bounds: CGDisplayBounds(id), scale: screen.backingScaleFactor,
+                        menuBarHeight: max(NSStatusBar.system.thickness, screen.safeAreaInsets.top, screen.frame.maxY - screen.visibleFrame.maxY))
+        }
+    }
 }
 
 enum ScreenSnapshotEvent: @unchecked Sendable {

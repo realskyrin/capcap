@@ -10,6 +10,7 @@ final class OverlayPresentationTests: XCTestCase {
         var draft: OverlayWindowController.SuspendedEditDraft?
         let controller = OverlayWindowController(
             snapshotProvider: provider,
+            focusSensitiveDisplaysProvider: { _ in [] },
             onSuspend: { draft = $0 },
             onComplete: { _ in }
         )
@@ -260,6 +261,46 @@ final class OverlayPresentationTests: XCTestCase {
         XCTAssertEqual(selection.windowID, menu.windowID)
     }
 
+    func testLateCardRaisesAlreadyVisibleOverlayAndClickUsesThePressedPoint() throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) })
+        let primaryHeight = try XCTUnwrap(NSScreen.screens.first?.frame.height)
+        let location = NSEvent.mouseLocation
+        let cgPoint = CGPoint(x: location.x, y: primaryHeight - location.y)
+        let card = DetectedWindow(name: "Card", windowID: 101, layer: 2006,
+                                  frame: CGRect(x: cgPoint.x - 4, y: cgPoint.y - 4, width: 8, height: 8), isTransientCard: true)
+        let host = DetectedWindow(name: "App", windowID: 102, layer: 0,
+                                  frame: CGRect(x: screen.frame.minX, y: primaryHeight - screen.frame.maxY,
+                                                width: screen.frame.width, height: screen.frame.height))
+        let enumeration = ControlledWindowEnumeration(windows: [card, host])
+        let controller = OverlayWindowController(snapshotProvider: ControlledScreenSnapshotProvider(),
+                                                 windowSnapshotLoader: { enumeration.load($0) },
+                                                 focusSensitiveDisplaysProvider: { _ in [] },
+                                                 onComplete: { _ in })
+        defer { enumeration.release(); controller.cancel() }
+        controller.activate()
+        let view = try XCTUnwrap(controller.activeSelectionViews.first { $0.window?.screen == screen })
+        let window = try XCTUnwrap(view.window)
+        XCTAssertEqual(window.level, .screenSaver)
+        enumeration.release()
+        wait(for: [enumeration.returned], timeout: 1)
+        drainMainRunLoop()
+        XCTAssertEqual(window.level.rawValue, 2007)
+        let delegate = MenuSelectionTrackingDelegate()
+        view.delegate = delegate
+        let clicked = CGPoint(x: screen.frame.midX > location.x ? screen.frame.maxX - 10 : screen.frame.minX + 10,
+                              y: screen.frame.midY)
+        let point = window.convertPoint(fromScreen: clicked)
+        // 不投递移动事件，按下位置仍须重新命中真实的下方窗口。
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
+                                                        windowNumber: window.windowNumber, context: nil,
+                                                        eventNumber: 1, clickCount: 1, pressure: 1))
+            if type == .leftMouseDown { view.mouseDown(with: event) } else { view.mouseUp(with: event) }
+        }
+        XCTAssertEqual(delegate.windowID, host.windowID)
+    }
+
     func testSensitiveEventTrackingMenuWaitsForEnumerationBeforeDismissal() throws {
         _ = NSApplication.shared
         let provider = ControlledScreenSnapshotProvider()
@@ -391,6 +432,7 @@ final class OverlayPresentationTests: XCTestCase {
 
         let controller = OverlayWindowController(
             snapshotProvider: ControlledScreenSnapshotProvider(delay: 2),
+            focusSensitiveDisplaysProvider: { _ in [] },
             onComplete: { _ in }
         )
         controller.activate()
@@ -414,6 +456,7 @@ final class OverlayPresentationTests: XCTestCase {
 
         let controller = OverlayWindowController(
             snapshotProvider: ControlledScreenSnapshotProvider(),
+            focusSensitiveDisplaysProvider: { _ in [] },
             onComplete: { _ in }
         )
         controller.activate()
@@ -429,6 +472,7 @@ final class OverlayPresentationTests: XCTestCase {
 
         let reusedController = OverlayWindowController(
             snapshotProvider: ControlledScreenSnapshotProvider(),
+            focusSensitiveDisplaysProvider: { _ in [] },
             onComplete: { _ in }
         )
         reusedController.activate()
@@ -452,6 +496,7 @@ final class OverlayPresentationTests: XCTestCase {
                 Thread.sleep(forTimeInterval: 2)
                 return .success([])
             },
+            focusSensitiveDisplaysProvider: { _ in [] },
             onComplete: { _ in }
         )
         defer {
@@ -498,6 +543,7 @@ final class OverlayPresentationTests: XCTestCase {
         _ = NSApplication.shared
         let controller = OverlayWindowController(
             snapshotProvider: ControlledScreenSnapshotProvider(delay: 2),
+            focusSensitiveDisplaysProvider: { _ in [] },
             onComplete: { _ in }
         )
         controller.activate()
@@ -542,6 +588,7 @@ final class OverlayPresentationTests: XCTestCase {
         let controller = OverlayWindowController(
             snapshotProvider: ControlledScreenSnapshotProvider(delay: 2),
             windowSnapshotLoader: { _ in .success([]) },
+            focusSensitiveDisplaysProvider: { _ in [] },
             onComplete: { _ in }
         )
         defer {
@@ -787,6 +834,7 @@ final class OverlayPresentationTests: XCTestCase {
         let controller = OverlayWindowController(
             snapshotProvider: ControlledScreenSnapshotProvider(delay: 2),
             windowSnapshotLoader: { _ in .success([]) },
+            focusSensitiveDisplaysProvider: { _ in [] },
             onComplete: { _ in }
         )
         controller.activate()
@@ -817,6 +865,7 @@ final class OverlayPresentationTests: XCTestCase {
         let controller = OverlayWindowController(
             snapshotProvider: ControlledScreenSnapshotProvider(delay: 2),
             windowSnapshotLoader: { _ in .success([]) },
+            focusSensitiveDisplaysProvider: { _ in [] },
             onComplete: { _ in }
         )
         defer {
@@ -847,6 +896,7 @@ final class OverlayPresentationTests: XCTestCase {
         let controller = OverlayWindowController(
             snapshotProvider: provider,
             windowSnapshotLoader: { _ in .success([]) },
+            focusSensitiveDisplaysProvider: { _ in [] },
             eventTrackingStateProvider: { eventTrackingIsActive },
             eventTrackingDismissal: {
                 dismissalCount += 1
@@ -860,13 +910,12 @@ final class OverlayPresentationTests: XCTestCase {
         XCTAssertFalse(controller.isOverlayPresented)
         XCTAssertEqual(dismissalCount, 0)
 
-        let displayID = try XCTUnwrap(provider.targets.first?.displayID)
-        provider.emit(.image(displayID: displayID, image: makeImage()))
+        for target in provider.targets { provider.emit(.image(displayID: target.displayID, image: makeImage())) }
         drainMainRunLoop()
 
         XCTAssertEqual(dismissalCount, 1)
         XCTAssertTrue(controller.isOverlayPresented)
-        XCTAssertEqual(controller.appliedSnapshotCount, 1)
+        XCTAssertEqual(controller.appliedSnapshotCount, provider.targets.count)
         controller.cancel()
     }
 
@@ -885,6 +934,7 @@ final class OverlayPresentationTests: XCTestCase {
         let controller = OverlayWindowController(
             snapshotProvider: provider,
             windowSnapshotLoader: { _ in .success([]) },
+            focusSensitiveDisplaysProvider: { _ in [] },
             modalWindowProvider: { activeModalWindow },
             modalWindowDismissal: { window in
                 dismissedModalWindow = window
@@ -904,14 +954,13 @@ final class OverlayPresentationTests: XCTestCase {
         XCTAssertFalse(controller.isOverlayPresented)
         XCTAssertNil(dismissedModalWindow)
 
-        let displayID = try XCTUnwrap(provider.targets.first?.displayID)
-        provider.emit(.image(displayID: displayID, image: makeImage()))
+        for target in provider.targets { provider.emit(.image(displayID: target.displayID, image: makeImage())) }
         drainMainRunLoop()
 
         XCTAssertTrue(dismissedModalWindow === modalWindow)
         XCTAssertNil(activeModalWindow)
         XCTAssertTrue(controller.isOverlayPresented)
-        XCTAssertEqual(controller.appliedSnapshotCount, 1)
+        XCTAssertEqual(controller.appliedSnapshotCount, provider.targets.count)
     }
 
     func testApplicationModalWithoutSnapshotAbortsBeforePresentingOverlay() {
@@ -930,6 +979,7 @@ final class OverlayPresentationTests: XCTestCase {
             postCaptureAction: .record,
             snapshotProvider: provider,
             windowSnapshotLoader: { _ in .success([]) },
+            focusSensitiveDisplaysProvider: { _ in [] },
             modalWindowProvider: { activeModalWindow },
             modalWindowDismissal: { window in
                 dismissalCount += 1
@@ -956,7 +1006,7 @@ final class OverlayPresentationTests: XCTestCase {
     func testSelectionWaitsWithoutBlockingAndResumesWhenItsSnapshotArrives() throws {
         _ = NSApplication.shared
         let provider = ControlledScreenSnapshotProvider()
-        let controller = OverlayWindowController(snapshotProvider: provider, onComplete: { _ in })
+        let controller = OverlayWindowController(snapshotProvider: provider, focusSensitiveDisplaysProvider: { _ in [] }, onComplete: { _ in })
         controller.activate()
 
         let selectionView = try XCTUnwrap(controller.activeSelectionViews.first)
@@ -984,7 +1034,7 @@ final class OverlayPresentationTests: XCTestCase {
         _ = NSApplication.shared
         let provider = ControlledScreenSnapshotProvider()
         let controller = OverlayWindowController(
-            snapshotProvider: provider, snapshotTimeout: 0.02, onComplete: { _ in }
+            snapshotProvider: provider, snapshotTimeout: 0.02, focusSensitiveDisplaysProvider: { _ in [] }, onComplete: { _ in }
         )
         controller.activate()
         let view = try XCTUnwrap(controller.activeSelectionViews.first)
@@ -1015,6 +1065,7 @@ final class OverlayPresentationTests: XCTestCase {
                 }
             },
             windowCaptureTimeout: 0.02,
+            focusSensitiveDisplaysProvider: { _ in [] },
             onComplete: { _ in }
         )
         controller.activate()
@@ -1038,7 +1089,7 @@ final class OverlayPresentationTests: XCTestCase {
         _ = NSApplication.shared
         let provider = ControlledScreenSnapshotProvider()
         var completionCount = 0
-        let controller = OverlayWindowController(snapshotProvider: provider) { _ in
+        let controller = OverlayWindowController(snapshotProvider: provider, focusSensitiveDisplaysProvider: { _ in [] }) { _ in
             completionCount += 1
         }
         controller.activate()
@@ -1064,7 +1115,7 @@ final class OverlayPresentationTests: XCTestCase {
         _ = NSApplication.shared
         let provider = ControlledScreenSnapshotProvider()
         var completionCount = 0
-        let controller = OverlayWindowController(snapshotProvider: provider) { _ in
+        let controller = OverlayWindowController(snapshotProvider: provider, focusSensitiveDisplaysProvider: { _ in [] }) { _ in
             completionCount += 1
         }
         controller.activate()
@@ -1087,7 +1138,7 @@ final class OverlayPresentationTests: XCTestCase {
         _ = NSApplication.shared
         let provider = ControlledScreenSnapshotProvider()
         var completionCount = 0
-        let controller = OverlayWindowController(snapshotProvider: provider) { _ in
+        let controller = OverlayWindowController(snapshotProvider: provider, focusSensitiveDisplaysProvider: { _ in [] }) { _ in
             completionCount += 1
         }
         controller.activate()
@@ -1107,7 +1158,7 @@ final class OverlayPresentationTests: XCTestCase {
         _ = NSApplication.shared
         let provider = ControlledScreenSnapshotProvider(delay: 2)
         var completionCount = 0
-        let controller = OverlayWindowController(snapshotProvider: provider) { _ in
+        let controller = OverlayWindowController(snapshotProvider: provider, focusSensitiveDisplaysProvider: { _ in [] }) { _ in
             completionCount += 1
         }
         controller.activate()
@@ -1141,6 +1192,7 @@ final class OverlayPresentationTests: XCTestCase {
         var completionCount = 0
         let controller = OverlayWindowController(
             snapshotProvider: provider,
+            focusSensitiveDisplaysProvider: { _ in [] },
             colorSamplerActiveProvider: { true }
         ) { _ in
             completionCount += 1
@@ -1175,6 +1227,7 @@ final class OverlayPresentationTests: XCTestCase {
         _ = NSApplication.shared
         let firstController = OverlayWindowController(
             snapshotProvider: ControlledScreenSnapshotProvider(),
+            focusSensitiveDisplaysProvider: { _ in [] },
             onComplete: { _ in }
         )
         firstController.activate()
@@ -1184,6 +1237,7 @@ final class OverlayPresentationTests: XCTestCase {
 
         let secondController = OverlayWindowController(
             snapshotProvider: ControlledScreenSnapshotProvider(),
+            focusSensitiveDisplaysProvider: { _ in [] },
             onComplete: { _ in }
         )
         secondController.activate()
@@ -1225,7 +1279,7 @@ final class OverlayPresentationTests: XCTestCase {
         _ = NSApplication.shared
         let provider = ControlledScreenSnapshotProvider(delay: 2)
         var completionCount = 0
-        let controller = OverlayWindowController(snapshotProvider: provider) { _ in
+        let controller = OverlayWindowController(snapshotProvider: provider, focusSensitiveDisplaysProvider: { _ in [] }) { _ in
             completionCount += 1
         }
         controller.activate()
@@ -1247,6 +1301,7 @@ final class OverlayPresentationTests: XCTestCase {
                 try await Task.sleep(for: .seconds(2))
                 return nil
             },
+            focusSensitiveDisplaysProvider: { _ in [] },
             onComplete: { _ in }
         )
         controller.activate()
@@ -1398,7 +1453,7 @@ private final class ControlledWindowEnumeration: @unchecked Sendable {
         self.windows = windows
     }
 
-    func load(_ primaryScreenArea: CGFloat) -> Result<[DetectedWindow], WindowDetectionError> {
+    func load(_ inventory: WindowDetector.Inventory) -> Result<[DetectedWindow], WindowDetectionError> {
         started.fulfill()
         // 仅暂停后台枚举，主线程仍能接收屏幕快照并处理取消。
         gate.wait()

@@ -357,26 +357,47 @@ struct ScreenCapturer {
         }
         let displayBounds = CGDisplayBounds(displayID)
 
-        // Convert global CG rect to display-local coordinates
-        let localRect = CGRect(
-            x: captureRect.origin.x - displayBounds.origin.x,
-            y: captureRect.origin.y - displayBounds.origin.y,
-            width: captureRect.width,
-            height: captureRect.height
-        )
+        // 只将实际裁出的像素标为可见交集的逻辑尺寸，避免部分离屏的图像被撑大。
+        let visible = displayBounds.intersection(captureRect)
+        guard !visible.isNull, let cropped = cropPixels(snapshot, frame: visible, display: displayBounds) else { return nil }
+        return NSImage(cgImage: cropped, size: visible.size)
+    }
 
-        // Scale to image pixel coordinates (Retina)
-        let scaleX = CGFloat(snapshot.width) / displayBounds.width
-        let scaleY = CGFloat(snapshot.height) / displayBounds.height
-        let imageRect = CGRect(
-            x: localRect.origin.x * scaleX,
-            y: localRect.origin.y * scaleY,
-            width: localRect.width * scaleX,
-            height: localRect.height * scaleY
-        )
+    static func pixelRect(_ frame: CGRect, relativeTo origin: CGPoint, scaleX: CGFloat, scaleY: CGFloat) -> CGRect {
+        CGRect(x: (frame.minX - origin.x) * scaleX, y: (frame.minY - origin.y) * scaleY,
+               width: frame.width * scaleX, height: frame.height * scaleY).integral
+    }
 
-        guard let cropped = snapshot.cropping(to: imageRect) else { return nil }
-        return NSImage(cgImage: cropped, size: NSSize(width: captureRect.width, height: captureRect.height))
+    private static func cropPixels(_ image: CGImage, frame: CGRect, display: CGRect) -> CGImage? {
+        image.cropping(to: pixelRect(frame, relativeTo: display.origin,
+                                     scaleX: CGFloat(image.width) / display.width,
+                                     scaleY: CGFloat(image.height) / display.height))
+    }
+
+    /// 使用涉及的全部冻结屏幕；混合倍率取最高倍率，屏幕之间没有桌面像素的间隙保留透明。
+    static func frozenImage(for frame: CGRect, displays: [ScreenSnapshotTarget],
+                            snapshots: [CGDirectDisplayID: CGImage]) -> NSImage? {
+        let parts = displays.filter { $0.bounds.intersects(frame) }
+        guard let reference = parts.max(by: { $0.scale < $1.scale }), !frame.isEmpty,
+              parts.allSatisfy({ snapshots[$0.displayID] != nil }),
+              let referenceImage = snapshots[reference.displayID] else { return nil }
+        if reference.bounds.contains(frame) {
+            return cropPixels(referenceImage, frame: frame, display: reference.bounds).map { NSImage(cgImage: $0, size: frame.size) }
+        }
+        let scale = reference.scale
+        let grid = pixelRect(frame, relativeTo: reference.bounds.origin, scaleX: scale, scaleY: scale)
+        guard let context = CGContext(data: nil, width: Int(grid.width), height: Int(grid.height),
+                                      bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: referenceImage.colorSpace.flatMap { $0.model == .rgb ? $0 : nil }
+                                        ?? CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        for part in parts {
+            let visible = frame.intersection(part.bounds)
+            guard let image = snapshots[part.displayID], let crop = cropPixels(image, frame: visible, display: part.bounds) else { return nil }
+            let rect = pixelRect(visible, relativeTo: reference.bounds.origin, scaleX: scale, scaleY: scale)
+            context.draw(crop, in: CGRect(x: rect.minX - grid.minX, y: grid.maxY - rect.maxY, width: rect.width, height: rect.height))
+        }
+        return context.makeImage().map { NSImage(cgImage: $0, size: frame.size) }
     }
 
     private final class CaptureResultBox: @unchecked Sendable {
