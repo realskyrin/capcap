@@ -43,6 +43,8 @@ enum WindowDetectionError: Error {
 
 final class WindowDetector {
     private var windows: [DetectedWindow] = []
+    private(set) var unrefinedWindowIDs = Set<CGWindowID>()
+    var refinedWindows: [DetectedWindow] { windows.filter { !unrefinedWindowIDs.contains($0.windowID) } }
     private var visualFrames = [CGDirectDisplayID: [CGRect]]()
     private static let screenSaverLayer = Int(CGWindowLevelForKey(.screenSaverWindow))
     private static let popUpMenuLayer = Int(CGWindowLevelForKey(.popUpMenuWindow))
@@ -93,6 +95,31 @@ final class WindowDetector {
         var sensitiveDisplays: Set<CGDirectDisplayID> {
             // 普通应用也会用第 0 层承载失焦即关的弹窗，辅助进程的面板也可能没有键盘焦点。
             Set(displays.filter { display in entries.contains { $0.frame.intersects(display.bounds) } }.map(\.displayID))
+        }
+
+        func splitForPresentation(frontmostPID: pid_t?, regularAppPIDs: Set<pid_t>) -> (first: Self, later: Self?) {
+            // 仅延后后台普通应用的独立常规窗口。鼠标下的应用、辅助进程和可能属于弹窗的同进程窗口需先取边界。
+            let pointerPID = entries.first { $0.layer == 0 && $0.frame.contains(pointer) }?.pid
+            let counts = Dictionary(grouping: entries, by: \.pid).mapValues(\.count)
+            var first = [Entry]()
+            var later = [Entry]()
+            for entry in entries {
+                if entry.layer == 0, regularAppPIDs.contains(entry.pid), counts[entry.pid] == 1,
+                   entry.pid != frontmostPID, entry.pid != pointerPID {
+                    later.append(entry)
+                } else {
+                    first.append(entry)
+                }
+            }
+            guard !later.isEmpty else { return (self, nil) }
+            return (Self(entries: first, displays: displays, pointer: pointer),
+                    Self(entries: later, displays: displays, pointer: pointer))
+        }
+
+        func orderedTargets(_ targets: [DetectedWindow]) -> [DetectedWindow] {
+            // 两次识别按最初的前后顺序合并，同一宿主的子弹窗仍排在宿主之前。
+            let byID = Dictionary(grouping: targets, by: \.windowID)
+            return entries.flatMap { byID[$0.id] ?? [] }
         }
 
         func changedIDs(comparedTo other: Self) -> Set<CGWindowID> {
@@ -181,6 +208,28 @@ final class WindowDetector {
         }
     }
 
+    static func refineBackgroundWindows(in inventory: Inventory, using loader: @escaping WindowSnapshotLoader,
+                                        completion: @escaping @Sendable ([DetectedWindow]) -> Void) -> OperationQueue {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 2
+        queue.qualityOfService = .utility
+        let results = TargetResults()
+        let finish = BlockOperation {
+            completion(inventory.entries.flatMap { results.targets[$0.id] ?? [] })
+        }
+        // 延后的每个进程只有一个窗口。关闭选区时可取消尚未开始的查询，连续截图不会积压整批 AX 请求。
+        for entry in inventory.entries {
+            let work = BlockOperation {
+                let single = Inventory(entries: [entry], displays: inventory.displays, pointer: inventory.pointer)
+                results.set((try? loader(single).get()) ?? [entry.target], for: entry.id)
+            }
+            finish.addDependency(work)
+            queue.addOperation(work)
+        }
+        queue.addOperation(finish)
+        return queue
+    }
+
     static func targets(for entry: Entry, surfaces: [PopupAccessibility.Surface], displays: [ScreenSnapshotTarget],
                         loadImage: (Entry) -> NSImage? = {
                             ScreenCapturer.capture(windowID: $0.id, pointSize: $0.frame.size, timeout: 0.65)
@@ -263,10 +312,14 @@ final class WindowDetector {
         }
     }
 
-    func apply(_ detectedWindows: [DetectedWindow]) { windows = detectedWindows }
+    func apply(_ detectedWindows: [DetectedWindow], unrefinedWindowIDs: Set<CGWindowID> = []) {
+        windows = detectedWindows
+        self.unrefinedWindowIDs = unrefinedWindowIDs
+    }
 
     func clear() {
         windows.removeAll()
+        unrefinedWindowIDs.removeAll()
         visualFrames.removeAll()
     }
 

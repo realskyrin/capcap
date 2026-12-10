@@ -3,8 +3,8 @@ import XCTest
 @testable import capcap
 
 final class WindowDetectorTests: XCTestCase {
-    private func entry(id: CGWindowID, layer: Int = 0, frame: CGRect) -> WindowDetector.Entry {
-        .init(pid: 42, id: id, layer: layer, frame: frame, alpha: 1, name: "App")
+    private func entry(id: CGWindowID, pid: pid_t = 42, layer: Int = 0, frame: CGRect) -> WindowDetector.Entry {
+        .init(pid: pid, id: id, layer: layer, frame: frame, alpha: 1, name: "App")
     }
 
     func testMenuAndDialogFindTheirOwnWindowEvenWhenACenterIsCovered() {
@@ -205,5 +205,31 @@ final class WindowDetectorTests: XCTestCase {
         let after = WindowDetector.Inventory(entries: [regular], displays: screens, pointer: .zero)
         XCTAssertEqual(before.sensitiveDisplays, [1, 2])
         XCTAssertEqual(before.changedIDs(comparedTo: after), [4])
+    }
+
+    func testDefersOnlyUnfocusedSingleWindowAppsBehindThePointerTarget() throws {
+        let main = ScreenSnapshotTarget(displayID: 1, bounds: CGRect(x: 0, y: 0, width: 600, height: 400), scale: 1)
+        let other = ScreenSnapshotTarget(displayID: 2, bounds: CGRect(x: 600, y: 0, width: 600, height: 400), scale: 2)
+        let hit = CGRect(x: 40, y: 40, width: 120, height: 100)
+        let away = hit.offsetBy(dx: 180, dy: 0)
+        let entries = [
+            entry(id: 1, pid: 10, layer: 25, frame: away),          // 高层浮窗
+            entry(id: 2, pid: 20, frame: hit),                     // 鼠标下最前面的普通窗口
+            entry(id: 3, pid: 30, frame: away),                    // 有焦点的应用
+            entry(id: 4, pid: 40, frame: away),                    // 没有 Dock 图标的辅助进程
+            entry(id: 5, pid: 50, frame: away.insetBy(dx: 10, dy: 10)),
+            entry(id: 6, pid: 50, frame: away),                    // 同一应用的第 0 层弹窗及宿主
+            entry(id: 7, pid: 70, frame: hit),                     // 被鼠标下窗口遮住的独立文档
+            entry(id: 8, pid: 80, frame: other.bounds)             // 另一块屏幕的后台文档
+        ]
+        let inventory = WindowDetector.Inventory(entries: entries, displays: [main, other],
+                                                pointer: CGPoint(x: hit.midX, y: hit.midY))
+        let parts = inventory.splitForPresentation(frontmostPID: 30, regularAppPIDs: [10, 20, 30, 50, 70, 80])
+        let later = try XCTUnwrap(parts.later)
+        XCTAssertEqual(parts.first.entries.map(\.id), [1, 2, 3, 4, 5, 6])
+        XCTAssertEqual(later.entries.map(\.id), [7, 8])
+        XCTAssertEqual(parts.first.sensitiveDisplays, [1])
+        XCTAssertEqual(inventory.orderedTargets(later.entries.map(\.target) + parts.first.entries.map(\.target)).map(\.windowID),
+                       entries.map(\.id))
     }
 }

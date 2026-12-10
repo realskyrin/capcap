@@ -305,6 +305,42 @@ final class OverlayPresentationTests: XCTestCase {
         XCTAssertEqual(delegate.windowID, host.windowID)
     }
 
+    func testClickOnBackgroundHostResolvesToItsPopupAtTheOriginalPressedPoint() throws {
+        _ = NSApplication.shared
+        let controller = OverlayWindowController(
+            snapshotProvider: ControlledScreenSnapshotProvider(), windowSnapshotLoader: { _ in .success([]) },
+            focusSensitiveDisplaysProvider: { _ in [] }, onComplete: { _ in }
+        )
+        defer { controller.cancel() }
+        controller.activate()
+        let view = try XCTUnwrap(controller.activeSelectionViews.first)
+        let window = try XCTUnwrap(view.window)
+        let mouse = window.convertPoint(fromScreen: NSEvent.mouseLocation)
+        let pressed = NSPoint(x: mouse.x < view.bounds.midX ? view.bounds.maxX - 80 : 80, y: view.bounds.midY)
+        let screenPoint = window.convertPoint(toScreen: pressed)
+        let primaryHeight = try XCTUnwrap(NSScreen.screens.first?.frame.height)
+        let host = DetectedWindow(name: "App", windowID: 70, layer: 0, frame: CGRect(
+            x: screenPoint.x - 60, y: primaryHeight - screenPoint.y - 60, width: 120, height: 120))
+        let popup = DetectedWindow(name: "App", windowID: 70, layer: 0, frame: host.frame.insetBy(dx: 40, dy: 40),
+                                   requiresCompositedScreenBackdrop: true, isTransientCard: true)
+        let detector = WindowDetector()
+        detector.apply([host], unrefinedWindowIDs: [host.windowID])
+        view.windowDetector = detector
+        let selection = MenuSelectionTrackingDelegate()
+        view.delegate = selection
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: pressed, modifierFlags: [],
+                                                        timestamp: 0, windowNumber: window.windowNumber,
+                                                        context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            if type == .leftMouseDown { view.mouseDown(with: event) } else { view.mouseUp(with: event) }
+        }
+        XCTAssertNil(selection.windowID)
+        detector.apply([popup, host])
+        view.refreshHoverAtCurrentMouseLocation()
+        XCTAssertEqual(selection.windowID, popup.windowID)
+        XCTAssertEqual(view.currentSelectionRect?.size, popup.frame.size)
+    }
+
     func testSensitiveEventTrackingMenuWaitsForEnumerationBeforeDismissal() throws {
         _ = NSApplication.shared
         let provider = ControlledScreenSnapshotProvider()

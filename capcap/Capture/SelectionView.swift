@@ -142,6 +142,7 @@ class SelectionView: NSView {
     /// Pending window selection — confirmed on mouseUp if no significant drag occurs.
     private var pendingWindowRect: NSRect?
     private var pendingWindowID: CGWindowID?
+    private var deferredWindowClick: NSPoint?
     private let windowClickThreshold: CGFloat = 4
 
     // MARK: - Constants
@@ -159,7 +160,19 @@ class SelectionView: NSView {
 
     func refreshHoverAtCurrentMouseLocation() {
         guard state == .idle, !selectionLocked else { return }
+        if let point = deferredWindowClick, windowDetector?.unrefinedWindowIDs.isEmpty == true {
+            deferredWindowClick = nil
+            updateWindowHover(screenPoint: point)
+            if let rect = hoverWindowFullRect ?? hoverWindowRect {
+                completeWindowClick(rect: rect, windowID: hoverWindowID)
+                return
+            }
+        }
         updateWindowHover(screenPoint: NSEvent.mouseLocation)
+    }
+
+    func cancelDeferredWindowClick() {
+        deferredWindowClick = nil
     }
 
     func updateSelectionRect(_ rect: NSRect) {
@@ -277,6 +290,7 @@ class SelectionView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        deferredWindowClick = nil
         updateCursor(at: point)
         if shouldConfirmFromSelectionDoubleClick(event: event, point: point) {
             dragAction = .none
@@ -310,6 +324,10 @@ class SelectionView: NSView {
             state = .drawing
             dragAction = .drawNew
             delegate?.selectionDidStart(reason: .newSelection)
+            if let id = pendingWindowID, windowDetector?.unrefinedWindowIDs.contains(id) == true {
+                // 后台窗口的外框可能包含子弹窗。记住按下时的屏幕位置，边界就绪后按原位置完成这次点击。
+                deferredWindowClick = window?.convertPoint(toScreen: event.locationInWindow)
+            }
             needsDisplay = true
             return
         }
@@ -389,6 +407,7 @@ class SelectionView: NSView {
                 // Drag exceeded threshold → discard window snap, proceed with free draw
                 pendingWindowRect = nil
                 pendingWindowID = nil
+                deferredWindowClick = nil
             }
             selectionRect = SelectionView.dragRect(
                 from: selectionOrigin,
@@ -461,10 +480,14 @@ class SelectionView: NSView {
                 let windowID = pendingWindowID
                 pendingWindowRect = nil
                 pendingWindowID = nil
-                selectionRect = windowRect
-                state = .selected
-                delegate?.selectionDidComplete(rect: windowRect, inView: self, isWindowSelection: true, windowID: windowID)
-                needsDisplay = true
+                if deferredWindowClick != nil {
+                    selectionRect = nil
+                    state = .idle
+                    needsDisplay = true
+                    refreshHoverAtCurrentMouseLocation()
+                } else {
+                    completeWindowClick(rect: windowRect, windowID: windowID)
+                }
                 return
             }
             guard let rect = selectionRect, rect.width >= 5, rect.height >= 5 else {
@@ -486,6 +509,13 @@ class SelectionView: NSView {
         case .none:
             break
         }
+    }
+
+    private func completeWindowClick(rect: NSRect, windowID: CGWindowID?) {
+        selectionRect = rect
+        state = .selected
+        delegate?.selectionDidComplete(rect: rect, inView: self, isWindowSelection: true, windowID: windowID)
+        needsDisplay = true
     }
 
     override func mouseMoved(with event: NSEvent) {
