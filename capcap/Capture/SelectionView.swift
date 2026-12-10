@@ -142,7 +142,8 @@ class SelectionView: NSView {
     /// Pending window selection — confirmed on mouseUp if no significant drag occurs.
     private var pendingWindowRect: NSRect?
     private var pendingWindowID: CGWindowID?
-    private var deferredWindowClick: NSPoint?
+    private var deferredWindowClick: (point: NSPoint, windowID: CGWindowID)?
+    var hasReleasedWindowClick: Bool { state == .idle && deferredWindowClick != nil }
     private let windowClickThreshold: CGFloat = 4
 
     // MARK: - Constants
@@ -160,15 +161,24 @@ class SelectionView: NSView {
 
     func refreshHoverAtCurrentMouseLocation() {
         guard state == .idle, !selectionLocked else { return }
-        if let point = deferredWindowClick, windowDetector?.unrefinedWindowIDs.isEmpty == true {
-            deferredWindowClick = nil
-            updateWindowHover(screenPoint: point)
-            if let rect = hoverWindowFullRect ?? hoverWindowRect {
-                completeWindowClick(rect: rect, windowID: hoverWindowID)
-                return
-            }
-        }
+        if resolveDeferredWindowClick() { return }
         updateWindowHover(screenPoint: NSEvent.mouseLocation)
+    }
+
+    @discardableResult
+    func resolveDeferredWindowClick() -> Bool {
+        guard state == .idle, !selectionLocked, let click = deferredWindowClick,
+              let detector = windowDetector, !detector.unrefinedWindowIDs.contains(click.windowID) else { return false }
+        // 只检查按下位置命中的窗口。鼠标之后移到另一块屏也不改变这次点选的目标。
+        updateWindowHover(screenPoint: click.point)
+        if let id = hoverWindowID, detector.unrefinedWindowIDs.contains(id) {
+            deferredWindowClick = (click.point, id)
+            return false
+        }
+        deferredWindowClick = nil
+        guard let id = hoverWindowID, let rect = hoverWindowFullRect ?? hoverWindowRect else { return false }
+        completeWindowClick(rect: rect, windowID: id)
+        return true
     }
 
     func cancelDeferredWindowClick() {
@@ -324,9 +334,10 @@ class SelectionView: NSView {
             state = .drawing
             dragAction = .drawNew
             delegate?.selectionDidStart(reason: .newSelection)
-            if let id = pendingWindowID, windowDetector?.unrefinedWindowIDs.contains(id) == true {
+            if let id = pendingWindowID, windowDetector?.unrefinedWindowIDs.contains(id) == true,
+               let screenPoint = window?.convertPoint(toScreen: event.locationInWindow) {
                 // 后台窗口的外框可能包含子弹窗。记住按下时的屏幕位置，边界就绪后按原位置完成这次点击。
-                deferredWindowClick = window?.convertPoint(toScreen: event.locationInWindow)
+                deferredWindowClick = (screenPoint, id)
             }
             needsDisplay = true
             return

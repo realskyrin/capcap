@@ -125,6 +125,7 @@ class OverlayWindowController {
     private var pendingFocusSensitiveWindowEnumeration = false
     private var windowEnumerationDeadline: DispatchWorkItem?
     private var pendingSelection: PendingSelection?
+    private var confirmWhenEditorReady = false
     private let onComplete: (NSImage?) -> Void
     private let onRequestFocusReturn: (() -> Void)?
     private let onRecordingSelection: ((NSRect, NSScreen) -> Void)?
@@ -232,10 +233,14 @@ class OverlayWindowController {
         let preSnapshot: CGImage?
     }
 
-    /// Route the default copy-to-clipboard hotkey (double-tap ⌘) into the
-    /// editor while the overlay is active. No-op when the editor isn't up yet.
+    /// 松手后的选区可能还在等窗口边界或像素；这时再按复制键，等同一次确认。
     func confirmFromKeyboard() {
-        editController?.confirmFromKeyboard()
+        if let editController {
+            editController.confirmFromKeyboard()
+        } else if postCaptureAction == .edit, !sessionEnded,
+                  pendingSelection != nil || pendingWindowCapture != nil || activeSelectionViews.contains(where: \.hasReleasedWindowClick) {
+            confirmWhenEditorReady = true
+        }
     }
 
     @discardableResult
@@ -638,7 +643,13 @@ class OverlayWindowController {
         }
         windowEnumerationDeadline = deadline
         DispatchQueue.main.asyncAfter(deadline: .now() + snapshotTimeout, execute: deadline)
-        backgroundWindowOperations = WindowDetector.refineBackgroundWindows(in: deferred, using: windowSnapshotLoader) { [weak self] refined in
+        backgroundWindowOperations = WindowDetector.refineBackgroundWindows(in: deferred, using: windowSnapshotLoader, onRegularWindowReady: { [weak self] id in
+            MainRunLoopScheduler.perform {
+                guard let self, self.presentationGeneration == generation, !self.sessionEnded,
+                      self.windowDetector.confirmRegularWindow(id) else { return }
+                self.activeSelectionViews.forEach { $0.resolveDeferredWindowClick() }
+            }
+        }) { [weak self] refined in
             let merged = inventory.orderedTargets(first + refined)
             MainRunLoopScheduler.perform {
                 guard let self, self.presentationGeneration == generation, !self.sessionEnded else { return }
@@ -737,7 +748,8 @@ class OverlayWindowController {
             finishDeferredPresentationIfReady(
                 generation: generation
             )
-        case .failure(let displayID, _):
+        case .failure(let displayID, let error):
+            triggerContext?.trace.snapshotFailed(displayID: displayID, error: error)
             failedSnapshotDisplayIDs.insert(displayID)
             if expectedSnapshotDisplayIDs.isSubset(of: failedSnapshotDisplayIDs) {
                 finishSelectionCaptureFailure()
@@ -1015,7 +1027,7 @@ class OverlayWindowController {
                 return nil
             }
             if HotkeyManager.eventMatchesClipboardHotkey(event) {
-                self?.editController?.confirmFromKeyboard()
+                self?.confirmFromKeyboard()
                 return nil
             }
             if HotkeyManager.eventMatchesFileSaveHotkey(event) {
@@ -1531,6 +1543,7 @@ class OverlayWindowController {
     private func tearDown() {
         guard !sessionEnded else { return }
         sessionEnded = true
+        confirmWhenEditorReady = false
         presentationGeneration += 1
         snapshotCancellation?()
         snapshotCancellation = nil
@@ -1767,6 +1780,10 @@ extension OverlayWindowController: SelectionViewDelegate {
     }
 
     func selectionDidStart(reason: SelectionStartReason) {
+        if reason == .newSelection {
+            confirmWhenEditorReady = false
+            triggerContext?.mark(.selectionStarted)
+        }
         activeSelectionViews.forEach { $0.cancelDeferredWindowClick() }
         chipWindow?.dismiss()
         chipWindow = nil
@@ -1824,6 +1841,7 @@ extension OverlayWindowController: SelectionViewDelegate {
         }
 
         guard !sessionEnded else { return }
+        triggerContext?.mark(isWindowSelection ? .windowSelected : .regionSelected)
         lockSelectionForCompletion(activeWindow: window)
 
         guard let displayID = screen.deviceDescription[
@@ -1972,9 +1990,9 @@ extension OverlayWindowController: SelectionViewDelegate {
                 preSnapshot: preSnapshot,
                 overrideBaseImage: presetImage,
                 windowBaseImage: snapshotImage,
-                isWindowCapture: true
+                isWindowCapture: true,
+                windowPreparation: preparation
             )
-            editController?.attachWindowCapturePreparation(preparation)
             return
         }
 
@@ -2143,7 +2161,8 @@ extension OverlayWindowController: SelectionViewDelegate {
         preSnapshot: CGImage?,
         overrideBaseImage: NSImage?,
         windowBaseImage: NSImage?,
-        isWindowCapture: Bool
+        isWindowCapture: Bool,
+        windowPreparation: WindowCapturePreparation? = nil
     ) {
         activeEditorContext = ActiveEditorContext(
             captureRect: captureRect,
@@ -2175,6 +2194,12 @@ extension OverlayWindowController: SelectionViewDelegate {
             self?.onComplete(finalImage)
         }
         editController?.show()
+        if let windowPreparation { editController?.attachWindowCapturePreparation(windowPreparation) }
+        triggerContext?.mark(.editorReady)
+        if confirmWhenEditorReady {
+            confirmWhenEditorReady = false
+            editController?.confirmFromKeyboard()
+        }
     }
 
     private func switchHistoryImageFromKeyboard(for event: NSEvent) -> Bool {

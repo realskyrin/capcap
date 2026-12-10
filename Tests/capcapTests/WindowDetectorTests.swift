@@ -207,6 +207,47 @@ final class WindowDetectorTests: XCTestCase {
         XCTAssertEqual(before.changedIDs(comparedTo: after), [4])
     }
 
+    func testCoveredOrdinaryWindowSkipsImageScanOnlyBehindACompleteWindow() {
+        let display = ScreenSnapshotTarget(displayID: 1, bounds: CGRect(x: 0, y: 0, width: 500, height: 400), scale: 2)
+        let frame = CGRect(x: 60, y: 40, width: 300, height: 220)
+        let front = entry(id: 1, frame: frame).target
+        var card = front
+        card.isTransientCard = true
+        var captures = [CGWindowID]()
+        func detect(_ item: WindowDetector.Entry, behind covering: DetectedWindow) -> [DetectedWindow] {
+            WindowDetector.targets(for: item, surfaces: [], displays: [display], behind: [covering]) {
+                captures.append($0.id)
+                return nil
+            }
+        }
+        XCTAssertEqual(detect(entry(id: 2, frame: frame), behind: front).first?.windowID, 2)
+        XCTAssertTrue(captures.isEmpty)
+        _ = detect(entry(id: 3, frame: frame.offsetBy(dx: 1, dy: 0)), behind: front)
+        _ = detect(entry(id: 4, frame: frame), behind: card)
+        _ = detect(entry(id: 5, layer: 8, frame: frame), behind: front)
+        XCTAssertEqual(captures, [3, 4, 5])
+    }
+
+    func testStatusItemsUseTheWindowServerMenuBarFrameOnEachDisplay() {
+        let screen = ScreenSnapshotTarget(displayID: 2, bounds: CGRect(x: -500, y: -60, width: 500, height: 400),
+                                          scale: 2, menuBarHeight: 22)
+        let bar = CGRect(x: -500, y: -60, width: 500, height: 45)
+        let status = Int(CGWindowLevelForKey(.statusWindow))
+        func info(_ id: Int, _ layer: Int, _ rect: CGRect, owner: String = "App", name: String = "") -> [String: Any] {
+            [kCGWindowNumber as String: id, kCGWindowOwnerPID as String: pid_t(42),
+             kCGWindowOwnerName as String: owner, kCGWindowName as String: name,
+             kCGWindowLayer as String: layer, kCGWindowBounds as String: rect.dictionaryRepresentation]
+        }
+        let item = info(2, status, CGRect(x: -420, y: -60, width: 90, height: 45))
+        let popup = info(3, status, CGRect(x: -420, y: -40, width: 90, height: 90))
+        let otherBar = bar.offsetBy(dx: 500, dy: 60)
+        let menuLevel = Int(CGWindowLevelForKey(.mainMenuWindow))
+        let list = [info(1, menuLevel, otherBar, owner: "Window Server", name: "Menubar"), item, popup]
+        XCTAssertEqual(WindowDetector.Inventory.fromWindowList(list, displays: [screen], pointer: .zero).entries.map(\.id), [2, 3])
+        let localBar = info(4, menuLevel, bar, owner: "Window Server", name: "Menubar")
+        XCTAssertEqual(WindowDetector.Inventory.fromWindowList(list + [localBar], displays: [screen], pointer: .zero).entries.map(\.id), [3])
+    }
+
     func testDefersOnlyUnfocusedSingleWindowAppsBehindThePointerTarget() throws {
         let main = ScreenSnapshotTarget(displayID: 1, bounds: CGRect(x: 0, y: 0, width: 600, height: 400), scale: 1)
         let other = ScreenSnapshotTarget(displayID: 2, bounds: CGRect(x: 600, y: 0, width: 600, height: 400), scale: 2)

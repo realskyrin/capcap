@@ -27,6 +27,10 @@ struct DetectedWindow: Sendable {
         layer >= 20 || requiresCompositedScreenBackdrop
     }
 
+    var isOrdinaryWindow: Bool {
+        layer == 0 && !isTransientCard && !requiresCompositedScreenBackdrop && silhouette == nil
+    }
+
     func contains(_ point: CGPoint) -> Bool {
         frame.contains(point) && (silhouette?.contains(point) ?? true)
     }
@@ -70,6 +74,20 @@ final class WindowDetector {
         static func read(displays: [ScreenSnapshotTarget], pointer: CGPoint) -> Self? {
             guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
                     as? [[String: Any]] else { return nil }
+            return fromWindowList(list, displays: displays, pointer: pointer)
+        }
+
+        static func fromWindowList(_ list: [[String: Any]], displays: [ScreenSnapshotTarget], pointer: CGPoint) -> Self {
+            let menuLevel = Int(CGWindowLevelForKey(.mainMenuWindow))
+            // 自动隐藏和刘海屏的可用区高度与实际菜单栏可能不同，使用同一帧 WindowServer 给出的外框。
+            let systemMenuBars = list.compactMap { info -> CGRect? in
+                guard info[kCGWindowLayer as String] as? Int == menuLevel,
+                      let owner = info[kCGWindowOwnerName as String] as? String,
+                      owner == "Window Server" || owner == "WindowServer",
+                      info[kCGWindowName as String] as? String == "Menubar",
+                      let bounds = info[kCGWindowBounds as String] as? NSDictionary else { return nil }
+                return CGRect(dictionaryRepresentation: bounds)
+            }
             let entries = list.compactMap { info -> Entry? in
                 guard let pid = info[kCGWindowOwnerPID as String] as? pid_t,
                       let id = info[kCGWindowNumber as String] as? CGWindowID, id > 0,
@@ -83,8 +101,10 @@ final class WindowDetector {
                 let name = info[kCGWindowOwnerName as String] as? String ?? ""
                 guard alpha > 0, name != "Window Server", name != "WindowServer",
                       let display = display(for: rect, in: displays) else { return nil }
-                if (layer == statusLayer || layer == Int(CGWindowLevelForKey(.mainMenuWindow))),
-                   display.menuBarBounds.insetBy(dx: -1, dy: -1).contains(rect) { return nil }
+                if layer == statusLayer || layer == menuLevel {
+                    let bar = systemMenuBars.first { display.bounds.contains($0) } ?? display.menuBarBounds
+                    if bar.insetBy(dx: -1, dy: -1).contains(rect) { return nil }
+                }
                 let fillsDisplay = isDisplayContainer(rect, display: display.bounds)
                 if fillsDisplay, layer == Int(CGWindowLevelForKey(.dockWindow)) { return nil }
                 return Entry(pid: pid, id: id, layer: layer, frame: rect, alpha: alpha, name: name)
@@ -189,8 +209,12 @@ final class WindowDetector {
                         }
                     }
                 }
+                var frontWindows = [DetectedWindow]()
                 for entry in entries {
-                    results.set(targets(for: entry, surfaces: surfaces[entry.id] ?? [], displays: inventory.displays), for: entry.id)
+                    let detected = targets(for: entry, surfaces: surfaces[entry.id] ?? [],
+                                           displays: inventory.displays, behind: frontWindows)
+                    results.set(detected, for: entry.id)
+                    frontWindows.append(contentsOf: detected)
                 }
             }
         }
@@ -209,6 +233,7 @@ final class WindowDetector {
     }
 
     static func refineBackgroundWindows(in inventory: Inventory, using loader: @escaping WindowSnapshotLoader,
+                                        onRegularWindowReady: @escaping @Sendable (CGWindowID) -> Void,
                                         completion: @escaping @Sendable ([DetectedWindow]) -> Void) -> OperationQueue {
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 2
@@ -221,7 +246,13 @@ final class WindowDetector {
         for entry in inventory.entries {
             let work = BlockOperation {
                 let single = Inventory(entries: [entry], displays: inventory.displays, pointer: inventory.pointer)
-                results.set((try? loader(single).get()) ?? [entry.target], for: entry.id)
+                let targets = try? loader(single).get()
+                results.set(targets ?? [entry.target], for: entry.id)
+                // 整窗外框已经确认即可响应点选，子弹窗仍须与冻结像素核对。
+                if let targets, targets.count == 1, let target = targets.first,
+                   target.isOrdinaryWindow, target.windowID == entry.id, target.frame == entry.frame {
+                    onRegularWindowReady(entry.id)
+                }
             }
             finish.addDependency(work)
             queue.addOperation(work)
@@ -231,10 +262,15 @@ final class WindowDetector {
     }
 
     static func targets(for entry: Entry, surfaces: [PopupAccessibility.Surface], displays: [ScreenSnapshotTarget],
+                        behind frontWindows: [DetectedWindow] = [],
                         loadImage: (Entry) -> NSImage? = {
                             ScreenCapturer.capture(windowID: $0.id, pointSize: $0.frame.size, timeout: 0.65)
                         }) -> [DetectedWindow] {
         guard let display = display(for: entry.frame, in: displays) else { return [] }
+        // 同一应用可叠放两层同尺寸窗口。前方整窗已覆盖后窗的所有命中点，无需再扫描后窗的 Retina 像素。
+        if entry.layer == 0, surfaces.isEmpty, frontWindows.contains(where: {
+            $0.isOrdinaryWindow && $0.frame.contains(entry.frame)
+        }) { return [entry.target] }
         let full = isDisplayContainer(entry.frame, display: display.bounds)
         let ordinary = entry.layer == 0
         let standardHost = surfaces.contains { $0.subrole == "AXStandardWindow" && approximatelyEqual($0.frame, entry.frame) }
@@ -315,6 +351,10 @@ final class WindowDetector {
     func apply(_ detectedWindows: [DetectedWindow], unrefinedWindowIDs: Set<CGWindowID> = []) {
         windows = detectedWindows
         self.unrefinedWindowIDs = unrefinedWindowIDs
+    }
+
+    func confirmRegularWindow(_ id: CGWindowID) -> Bool {
+        unrefinedWindowIDs.remove(id) != nil
     }
 
     func clear() {
