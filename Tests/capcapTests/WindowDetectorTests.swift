@@ -233,7 +233,7 @@ final class WindowDetectorTests: XCTestCase {
                                           scale: 2, menuBarHeight: 22)
         let bar = CGRect(x: -500, y: -60, width: 500, height: 45)
         let status = Int(CGWindowLevelForKey(.statusWindow))
-        func info(_ id: Int, _ layer: Int, _ rect: CGRect, owner: String = "App", name: String = "") -> [String: Any] {
+        func info(_ id: CGWindowID, _ layer: Int, _ rect: CGRect, owner: String = "App", name: String = "") -> [String: Any] {
             [kCGWindowNumber as String: id, kCGWindowOwnerPID as String: pid_t(42),
              kCGWindowOwnerName as String: owner, kCGWindowName as String: name,
              kCGWindowLayer as String: layer, kCGWindowBounds as String: rect.dictionaryRepresentation]

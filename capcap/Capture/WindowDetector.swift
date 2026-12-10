@@ -63,6 +63,10 @@ final class WindowDetector {
         let name: String
 
         var target: DetectedWindow { DetectedWindow(name: name, windowID: id, layer: layer, frame: frame) }
+
+        func captureImage() -> NSImage? {
+            ScreenCapturer.capture(windowID: id, pointSize: frame.size, timeout: 0.65)
+        }
     }
 
     struct Inventory: Sendable {
@@ -201,6 +205,17 @@ final class WindowDetector {
         let results = TargetResults()
         for (pid, entries) in Dictionary(grouping: inventory.entries, by: \.pid) {
             queue.addOperation {
+                var loadImage: (Entry) -> NSImage? = { $0.captureImage() }
+                if entries.count == 1, let entry = entries.first,
+                   entry.layer == statusLayer + 1, entry.name == "MenuBarAgent",
+                   let display = inventory.displays.first(where: { $0.bounds == entry.frame }),
+                   NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.MenuBarAgent" {
+                    // 系统菜单栏用整屏窗口绘制刘海。只有栏外像素全部透明时才能跳过弹窗枚举。
+                    let menuBarImage = entry.captureImage()
+                    if let menuBarImage, containsOnlyMenuBarPixels(menuBarImage, on: display) { return }
+                    // 该进程此时仅有这扇窗口，复用本次结果，采集超时也只等待一次。
+                    loadImage = { _ in menuBarImage }
+                }
                 var surfaces = [CGWindowID: [PopupAccessibility.Surface]]()
                 if trusted {
                     for surface in PopupAccessibility.surfaces(for: pid, windows: entries, pointer: inventory.pointer) {
@@ -212,7 +227,7 @@ final class WindowDetector {
                 var frontWindows = [DetectedWindow]()
                 for entry in entries {
                     let detected = targets(for: entry, surfaces: surfaces[entry.id] ?? [],
-                                           displays: inventory.displays, behind: frontWindows)
+                                           displays: inventory.displays, behind: frontWindows, loadImage: loadImage)
                     results.set(detected, for: entry.id)
                     frontWindows.append(contentsOf: detected)
                 }
@@ -221,6 +236,18 @@ final class WindowDetector {
         queue.waitUntilAllOperationsAreFinished()
         // AX 与独立图可并行读取，合并时始终恢复 WindowServer 的前后顺序。
         return .success(inventory.entries.flatMap { results.targets[$0.id] ?? [] })
+    }
+
+    static func containsOnlyMenuBarPixels(_ image: NSImage, on display: ScreenSnapshotTarget) -> Bool {
+        guard let source = image.cgImagePreservingBacking(), WindowEffects.hasAlpha(source),
+              display.menuBarHeight > 0, display.menuBarHeight < display.bounds.height,
+              let alpha = WindowEffects.alphaBytes(from: source, width: source.width, height: source.height)
+        else { return false }
+        // 保留跨菜单栏底边的像素行，按原分辨率检查，避免漏掉很小的浮层。
+        let barRows = Int(floor(display.menuBarHeight * CGFloat(source.height) / display.bounds.height))
+        let endOfBar = barRows * source.width
+        // 空白独立图不足以证明窗口是菜单栏装饰，交由原有的辅助功能识别继续确认。
+        return alpha[..<endOfBar].contains { $0 > 0 } && alpha[endOfBar...].allSatisfy { $0 == 0 }
     }
 
     private final class TargetResults: @unchecked Sendable {
@@ -263,9 +290,7 @@ final class WindowDetector {
 
     static func targets(for entry: Entry, surfaces: [PopupAccessibility.Surface], displays: [ScreenSnapshotTarget],
                         behind frontWindows: [DetectedWindow] = [],
-                        loadImage: (Entry) -> NSImage? = {
-                            ScreenCapturer.capture(windowID: $0.id, pointSize: $0.frame.size, timeout: 0.65)
-                        }) -> [DetectedWindow] {
+                        loadImage: (Entry) -> NSImage? = { $0.captureImage() }) -> [DetectedWindow] {
         guard let display = display(for: entry.frame, in: displays) else { return [] }
         // 同一应用可叠放两层同尺寸窗口。前方整窗已覆盖后窗的所有命中点，无需再扫描后窗的 Retina 像素。
         if entry.layer == 0, surfaces.isEmpty, frontWindows.contains(where: {

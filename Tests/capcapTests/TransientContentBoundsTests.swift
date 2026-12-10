@@ -66,6 +66,23 @@ final class TransientContentBoundsTests: XCTestCase {
         PopupSilhouette.components(in: image, windowFrame: windowFrame, allowFullFrame: false).first?.frame
     }
 
+    func testMenuBarBackdropKeepsEvenOnePixelAtTheLowerEdge() throws {
+        let screen = ScreenSnapshotTarget(displayID: 2, bounds: CGRect(x: -50, y: -10, width: 50, height: 40),
+                                          scale: 2, menuBarHeight: 10.25)
+        let backdrop = try makeImage(width: 100, height: 80) { x, y in x == 50 && y < 20 ? 255 : 0 }
+        XCTAssertTrue(WindowDetector.containsOnlyMenuBarPixels(backdrop, on: screen))
+        // 第 20 行跨越菜单栏底边，不能在换算 Retina 坐标时舍掉。
+        let popup = try makeImage(width: 100, height: 80) { x, y in
+            if x == 50 && y < 20 { return 255 }
+            return x == 50 && y == 20 ? 1 : 0
+        }
+        XCTAssertFalse(WindowDetector.containsOnlyMenuBarPixels(popup, on: screen))
+        let empty = try makeImage(width: 100, height: 80) { _, _ in 0 }
+        XCTAssertFalse(WindowDetector.containsOnlyMenuBarPixels(empty, on: screen))
+        let opaque = try makeImage(width: 100, height: 80, hasAlpha: false) { _, _ in 255 }
+        XCTAssertFalse(WindowDetector.containsOnlyMenuBarPixels(opaque, on: screen))
+    }
+
     func testTwoSmallTranslucentCardsOnADimBackdropHaveSeparateHitMasks() throws {
         let frame = CGRect(x: -20, y: 30, width: 100, height: 80)
         let image = try makeImage(width: 100, height: 80) { x, y in
