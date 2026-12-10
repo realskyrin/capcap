@@ -913,7 +913,7 @@ class OverlayWindowController {
             window.acceptsMouseMovedEvents = true
             window.animationBehavior = .none
 
-            let selectionView = SelectionView(frame: screen.frame)
+            let selectionView = SelectionView(frame: NSRect(origin: .zero, size: screen.frame.size))
             selectionView.mayActivateAppForCursor = !pendingFocusSensitiveForegroundClaim
             selectionView.delegate = self
             selectionView.windowDetector = windowDetector
@@ -949,6 +949,8 @@ class OverlayWindowController {
             }
             window.contentView = selectionView
             window.initialFirstResponder = selectionView
+            // 内容视图替换后再同步实际外框，确保第一次显示时就能接收这一屏的鼠标事件。
+            window.setFrame(screen.frame, display: false)
 
             if let displayID = screen.deviceDescription[
                 NSDeviceDescriptionKey("NSScreenNumber")

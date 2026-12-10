@@ -1364,6 +1364,14 @@ final class OverlayPresentationTests: XCTestCase {
             panel.windowWillResize(panel, to: NSSize(width: 320, height: 240)),
             screen.frame.size
         )
+        // AppKit 复用面板时可能发送零尺寸，程序化请求不会触发上面的拖动约束。
+        panel.setFrame(.zero, display: false)
+        XCTAssertEqual(panel.frame, screen.frame)
+        if let other = NSScreen.screens.dropFirst().first {
+            panel.prepareSurface(for: other)
+            panel.setFrame(screen.frame, display: false)
+            XCTAssertEqual(panel.frame, other.frame)
+        }
         panel.close()
     }
 
