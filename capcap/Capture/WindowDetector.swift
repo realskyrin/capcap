@@ -47,6 +47,7 @@ enum WindowDetectionError: Error {
 
 final class WindowDetector {
     private var windows: [DetectedWindow] = []
+    var isPreparingInitialSnapshot = false
     private(set) var unrefinedWindowIDs = Set<CGWindowID>()
     var refinedWindows: [DetectedWindow] { windows.filter { !unrefinedWindowIDs.contains($0.windowID) } }
     private var visualFrames = [CGDirectDisplayID: [CGRect]]()
@@ -121,6 +122,28 @@ final class WindowDetector {
             Set(displays.filter { display in entries.contains { $0.frame.intersects(display.bounds) } }.map(\.displayID))
         }
 
+        var overlayLevelWhileDetecting: NSWindow.Level {
+            // 高层透明外壳的可见边界还未知，但 WindowServer 已给出它的层级，选区应先接住鼠标。
+            NSWindow.Level(rawValue: max(screenSaverLayer, (entries.map(\.layer).max() ?? 0) + 1))
+        }
+
+        func splitMenuOwners() -> (menus: Self, remaining: Self)? {
+            // 原生菜单的 AX 命中来自全桌面，选区前置前先读它的宿主。同进程子菜单和父窗口一起识别。
+            let owners = Set(entries.filter { $0.layer == popUpMenuLayer }.map(\.pid))
+            guard !owners.isEmpty else { return nil }
+            return (Self(entries: entries.filter { owners.contains($0.pid) }, displays: displays, pointer: pointer),
+                    Self(entries: entries.filter { !owners.contains($0.pid) }, displays: displays, pointer: pointer))
+        }
+
+        func unobscuredMenus(in targets: [DetectedWindow]) -> [DetectedWindow] {
+            // 其余宿主仍在识别时，只允许点中已证实前方没有遮挡的菜单；重叠位置继续等待完整顺序。
+            targets.filter { target in
+                guard target.layer == popUpMenuLayer else { return false }
+                let inFront = entries.prefix(while: { $0.id != target.windowID })
+                return !inFront.contains { $0.frame.intersects(target.frame) }
+            }
+        }
+
         func splitForPresentation(frontmostPID: pid_t?, regularAppPIDs: Set<pid_t>) -> (first: Self, later: Self?) {
             // 仅延后后台普通应用的独立常规窗口。鼠标下的应用、辅助进程和可能属于弹窗的同进程窗口需先取边界。
             let pointerPID = entries.first { $0.layer == 0 && $0.frame.contains(pointer) }?.pid
@@ -151,11 +174,16 @@ final class WindowDetector {
             let current = Dictionary(uniqueKeysWithValues: other.entries.map { ($0.id, $0) })
             var changed = Set(previous.keys).symmetricDifference(current.keys)
             for (id, entry) in previous where current[id] != entry { changed.insert(id) }
-            let oldOrder = entries.map(\.id).filter { !changed.contains($0) }
-            let newOrder = other.entries.map(\.id).filter { !changed.contains($0) }
-            for (old, new) in zip(oldOrder, newOrder) where old != new {
-                changed.insert(old)
-                changed.insert(new)
+            let stable = entries.filter { !changed.contains($0.id) }
+            guard stable.map(\.id) != other.entries.filter({ !changed.contains($0.id) }).map(\.id) else { return changed }
+            let ranks = Dictionary(uniqueKeysWithValues: other.entries.enumerated().map { ($0.element.id, $0.offset) })
+            // 两个窗口只有互相遮挡时，前后顺序变化才会影响冻结画面的命中。
+            for (index, front) in stable.enumerated() {
+                guard let frontRank = ranks[front.id] else { continue }
+                for back in stable.dropFirst(index + 1) where (ranks[back.id] ?? .max) < frontRank && front.frame.intersects(back.frame) {
+                    changed.insert(front.id)
+                    changed.insert(back.id)
+                }
             }
             return changed
         }
@@ -374,6 +402,7 @@ final class WindowDetector {
     }
 
     func apply(_ detectedWindows: [DetectedWindow], unrefinedWindowIDs: Set<CGWindowID> = []) {
+        isPreparingInitialSnapshot = false
         windows = detectedWindows
         self.unrefinedWindowIDs = unrefinedWindowIDs
     }
@@ -383,6 +412,7 @@ final class WindowDetector {
     }
 
     func clear() {
+        isPreparingInitialSnapshot = false
         windows.removeAll()
         unrefinedWindowIDs.removeAll()
         visualFrames.removeAll()

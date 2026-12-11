@@ -142,7 +142,7 @@ class SelectionView: NSView {
     /// Pending window selection — confirmed on mouseUp if no significant drag occurs.
     private var pendingWindowRect: NSRect?
     private var pendingWindowID: CGWindowID?
-    private var deferredWindowClick: (point: NSPoint, windowID: CGWindowID)?
+    private var deferredWindowClick: (point: NSPoint, windowID: CGWindowID?)?
     var hasReleasedWindowClick: Bool { state == .idle && deferredWindowClick != nil }
     private let windowClickThreshold: CGFloat = 4
 
@@ -168,9 +168,11 @@ class SelectionView: NSView {
     @discardableResult
     func resolveDeferredWindowClick() -> Bool {
         guard state == .idle, !selectionLocked, let click = deferredWindowClick,
-              let detector = windowDetector, !detector.unrefinedWindowIDs.contains(click.windowID) else { return false }
+              let detector = windowDetector else { return false }
+        if let id = click.windowID, detector.unrefinedWindowIDs.contains(id) { return false }
         // 只检查按下位置命中的窗口。鼠标之后移到另一块屏也不改变这次点选的目标。
         updateWindowHover(screenPoint: click.point)
+        if hoverWindowID == nil, detector.isPreparingInitialSnapshot { return false }
         if let id = hoverWindowID, detector.unrefinedWindowIDs.contains(id) {
             deferredWindowClick = (click.point, id)
             return false
@@ -322,8 +324,9 @@ class SelectionView: NSView {
         // If the user drags past the threshold, fall through to free-form drawing.
         // 移动事件可能合并或尚未投递，点击必须用按下这一刻的位置重新命中。
         if state == .idle, !selectionLocked { updateWindowHover(with: event) }
-        if state == .idle, let hoverRect = hoverWindowRect {
-            pendingWindowRect = hoverWindowFullRect ?? hoverRect
+        let awaitingWindows = hoverWindowRect == nil && windowDetector?.isPreparingInitialSnapshot == true
+        if state == .idle, hoverWindowRect != nil || awaitingWindows {
+            pendingWindowRect = hoverWindowFullRect ?? hoverWindowRect
             pendingWindowID = hoverWindowID
             hoverWindowRect = nil
             hoverWindowFullRect = nil
@@ -334,10 +337,10 @@ class SelectionView: NSView {
             state = .drawing
             dragAction = .drawNew
             delegate?.selectionDidStart(reason: .newSelection)
-            if let id = pendingWindowID, windowDetector?.unrefinedWindowIDs.contains(id) == true,
-               let screenPoint = window?.convertPoint(toScreen: event.locationInWindow) {
-                // 后台窗口的外框可能包含子弹窗。记住按下时的屏幕位置，边界就绪后按原位置完成这次点击。
-                deferredWindowClick = (screenPoint, id)
+            let unresolvedHost = pendingWindowID.map { windowDetector?.unrefinedWindowIDs.contains($0) == true } ?? false
+            if awaitingWindows || unresolvedHost, let screenPoint = window?.convertPoint(toScreen: event.locationInWindow) {
+                // 首帧可以早于窗口边界。暂存按下位置，超过拖动阈值就转为手动框选。
+                deferredWindowClick = (screenPoint, pendingWindowID)
             }
             needsDisplay = true
             return
@@ -409,7 +412,7 @@ class SelectionView: NSView {
         case .drawNew:
             NSCursor.crosshair.set()
             // If still within click threshold, keep the pending window rect alive
-            if pendingWindowRect != nil {
+            if pendingWindowRect != nil || deferredWindowClick != nil {
                 let dx = abs(point.x - dragStart.x)
                 let dy = abs(point.y - dragStart.y)
                 if dx < windowClickThreshold && dy < windowClickThreshold {
@@ -487,18 +490,20 @@ class SelectionView: NSView {
         switch dragAction {
         case .drawNew:
             // Click without drag → confirm the pending window selection
+            if deferredWindowClick != nil {
+                pendingWindowRect = nil
+                pendingWindowID = nil
+                selectionRect = nil
+                state = .idle
+                needsDisplay = true
+                refreshHoverAtCurrentMouseLocation()
+                return
+            }
             if let windowRect = pendingWindowRect {
                 let windowID = pendingWindowID
                 pendingWindowRect = nil
                 pendingWindowID = nil
-                if deferredWindowClick != nil {
-                    selectionRect = nil
-                    state = .idle
-                    needsDisplay = true
-                    refreshHoverAtCurrentMouseLocation()
-                } else {
-                    completeWindowClick(rect: windowRect, windowID: windowID)
-                }
+                completeWindowClick(rect: windowRect, windowID: windowID)
                 return
             }
             guard let rect = selectionRect, rect.width >= 5, rect.height >= 5 else {

@@ -228,6 +228,30 @@ final class WindowDetectorTests: XCTestCase {
         XCTAssertEqual(captures, [3, 4, 5])
     }
 
+    func testOnlyReorderedOverlappingWindowsBecomeUnstable() {
+        let frame = CGRect(x: 0, y: 0, width: 100, height: 100)
+        let front = entry(id: 1, frame: frame), back = entry(id: 2, frame: frame.offsetBy(dx: 25, dy: 0))
+        let away = entry(id: 3, frame: frame.offsetBy(dx: 200, dy: 0))
+        func inventory(_ entries: [WindowDetector.Entry]) -> WindowDetector.Inventory {
+            .init(entries: entries, displays: [], pointer: .zero)
+        }
+        let original = inventory([front, away, back])
+        XCTAssertTrue(original.changedIDs(comparedTo: inventory([away, front, back])).isEmpty)
+        // 中间那扇窗口的顺序也可能变化，但与交换层级的两扇窗口没有重叠。
+        XCTAssertEqual(original.changedIDs(comparedTo: inventory([back, front, away])), [front.id, back.id])
+    }
+
+    func testMenuUnderUnresolvedFloatingWindowWaitsForExactHitOrder() {
+        let frame = CGRect(x: 0, y: 0, width: 100, height: 100)
+        let menu = entry(id: 1, pid: 10, layer: Int(CGWindowLevelForKey(.popUpMenuWindow)), frame: frame)
+        let host = entry(id: 2, pid: 10, frame: frame)
+        let card = entry(id: 3, pid: 20, layer: 2006, frame: frame.offsetBy(dx: 90, dy: 0))
+        let inventory = WindowDetector.Inventory(entries: [card, menu, host], displays: [], pointer: .zero)
+        XCTAssertEqual(inventory.splitMenuOwners()?.menus.entries.map(\.id), [menu.id, host.id])
+        XCTAssertEqual(inventory.splitMenuOwners()?.remaining.entries.map(\.id), [card.id])
+        XCTAssertTrue(inventory.unobscuredMenus(in: [menu.target]).isEmpty)
+    }
+
     func testStatusItemsUseTheWindowServerMenuBarFrameOnEachDisplay() {
         let screen = ScreenSnapshotTarget(displayID: 2, bounds: CGRect(x: -500, y: -60, width: 500, height: 400),
                                           scale: 2, menuBarHeight: 22)
