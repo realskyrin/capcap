@@ -201,7 +201,7 @@
 "dragToQuickPin" = "ウィンドウをクリックするか範囲をドラッグしてすぐにピン留め";
 "dragToScreenshot" = "ウィンドウをクリックまたはドラッグして撮影";
 "dragToScreenshotAspectFree" = "ウィンドウをクリックまたはドラッグして撮影 · ドラッグ自由比率（R）";
-"dragToScreenshotAspect" = "ウィンドウをクリックまたはドラッグして撮影 · ドラッグ %@（R）";
+"dragToScreenshotAspect" = "ウィンドウをクリックまたはドラッグして撮影 · 比率を %@ に固定 · R を押して自由まで";
 "dragToTextRecognition" = "ウィンドウをクリックまたは範囲選択して文字認識";
 "dragToCopyImageText" = "ウィンドウをクリックまたは範囲選択してテキストをコピー";
 "dragToScreenshotTranslation" = "ウィンドウをクリックまたは範囲選択して内容を翻訳";

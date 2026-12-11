@@ -201,7 +201,7 @@
 "dragToQuickPin" = "點選視窗或框選區域並直接釘圖";
 "dragToScreenshot" = "點選視窗或拖曳以截圖";
 "dragToScreenshotAspectFree" = "點選視窗或拖曳以截圖 · 框選自由比例（R）";
-"dragToScreenshotAspect" = "點選視窗或拖曳以截圖 · 框選 %@（R）";
+"dragToScreenshotAspect" = "點選視窗或拖曳以截圖 · 比例已鎖定為 %@ · 按 R 直到自由";
 "dragToTextRecognition" = "點選視窗或框選區域辨識文字";
 "dragToCopyImageText" = "點選視窗或框選區域複製文字";
 "dragToScreenshotTranslation" = "點選視窗或框選區域翻譯內容";

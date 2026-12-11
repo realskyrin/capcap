@@ -201,7 +201,7 @@
 "dragToQuickPin" = "Nhấp vào cửa sổ hoặc kéo chọn vùng để ghim ngay";
 "dragToScreenshot" = "Nhấp vào cửa sổ hoặc kéo để chụp";
 "dragToScreenshotAspectFree" = "Nhấp vào cửa sổ hoặc kéo để chụp · Tỷ lệ kéo tự do (R)";
-"dragToScreenshotAspect" = "Nhấp vào cửa sổ hoặc kéo để chụp · Kéo %@ (R)";
+"dragToScreenshotAspect" = "Nhấp vào cửa sổ hoặc kéo để chụp · Tỷ lệ đã khóa thành %@ · Nhấn R đến khi Tự do";
 "dragToTextRecognition" = "Nhấp vào cửa sổ hoặc chọn vùng để nhận dạng văn bản";
 "dragToCopyImageText" = "Nhấp vào cửa sổ hoặc chọn vùng để sao chép văn bản";
 "dragToScreenshotTranslation" = "Nhấp vào cửa sổ hoặc chọn vùng để dịch nội dung";

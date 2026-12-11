@@ -201,7 +201,7 @@
 "dragToQuickPin" = "Click a window or drag to pin the selection";
 "dragToScreenshot" = "Click window or drag to screenshot";
 "dragToScreenshotAspectFree" = "Click window or drag to screenshot · Drag selection free ratio (R)";
-"dragToScreenshotAspect" = "Click window or drag to screenshot · Drag selection %@ (R)";
+"dragToScreenshotAspect" = "Click window or drag to screenshot · Ratio locked to %@ · Press R until Free";
 "dragToTextRecognition" = "Click window or select area to recognize text";
 "dragToCopyImageText" = "Click window or select area to copy text";
 "dragToScreenshotTranslation" = "Click window or select area to translate content";

@@ -201,7 +201,7 @@
 "dragToQuickPin" = "창을 클릭하거나 영역을 드래그해 바로 고정";
 "dragToScreenshot" = "창을 클릭하거나 드래그하여 스크린샷";
 "dragToScreenshotAspectFree" = "창을 클릭하거나 드래그하여 스크린샷 · 드래그 자유 비율(R)";
-"dragToScreenshotAspect" = "창을 클릭하거나 드래그하여 스크린샷 · 드래그 %@ (R)";
+"dragToScreenshotAspect" = "창을 클릭하거나 드래그하여 스크린샷 · 비율이 %@로 잠김 · R을 눌러 자유까지";
 "dragToTextRecognition" = "창을 클릭하거나 영역을 선택하여 문자 인식";
 "dragToCopyImageText" = "창을 클릭하거나 영역을 선택하여 텍스트 복사";
 "dragToScreenshotTranslation" = "창을 클릭하거나 영역을 선택하여 내용 번역";
