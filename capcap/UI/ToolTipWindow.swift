@@ -35,6 +35,14 @@ final class ToolTipWindow: NSPanel {
         let tip = ToolTipWindow(text: text)
         current = tip
 
+        // 截图浮层可能因高层系统卡片临时抬升，提示跟随宿主，设置页仍用默认层级。
+        if let host = NSApp.windows.first(where: {
+            $0.isVisible && $0.contentView is SelectionView
+                && $0.frame.contains(NSPoint(x: anchor.midX, y: anchor.midY))
+        }) {
+            tip.level = host.level + 4
+        }
+
         let gap: CGFloat = 6
         let x = anchor.midX - tip.frame.width / 2
         let y = anchor.maxY + gap

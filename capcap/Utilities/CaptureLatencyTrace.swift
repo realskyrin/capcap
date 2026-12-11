@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 /// Preserves the screenshot trigger API used across asynchronous capture paths.
 struct CaptureTriggerContext: @unchecked Sendable {
@@ -32,8 +33,8 @@ struct CaptureTriggerContext: @unchecked Sendable {
     }
 }
 
-/// No-op compatibility surface retained so trigger plumbing stays unchanged.
-final class CaptureLatencyTrace: @unchecked Sendable {
+/// 系统日志用同一会话号串起快捷键、首帧、选取与输出，只记录阶段和单调时钟耗时。
+final class CaptureLatencyTrace: Sendable {
     enum Stage: String, Sendable {
         case carbonEventReceived = "carbon-event-received"
         case doubleCommandDetected = "double-command-detected"
@@ -51,6 +52,11 @@ final class CaptureLatencyTrace: @unchecked Sendable {
         case overlayOrderedFront = "overlay-ordered-front"
         case firstDrawCompleted = "first-draw-completed"
         case firstFrame = "first-frame"
+        case selectionStarted = "selection-started"
+        case regionSelected = "region-selected"
+        case windowSelected = "window-selected"
+        case editorReady = "editor-ready"
+        case clipboardWritten = "clipboard-written"
     }
 
     enum Outcome: String, Sendable {
@@ -62,13 +68,34 @@ final class CaptureLatencyTrace: @unchecked Sendable {
         case rerouted
     }
 
-    init(
-        sessionID _: UUID,
-        source _: CaptureTriggerContext.Source,
-        eventUptime _: TimeInterval
-    ) {}
+    private static let log = Logger(subsystem: "cn.skyrin.capcap", category: "CaptureLatency")
+    private let sessionID: UUID
+    private let source: CaptureTriggerContext.Source
+    private let eventUptime: TimeInterval
+    private var elapsedMS: Int { Int((ProcessInfo.processInfo.systemUptime - eventUptime) * 1_000) }
 
-    func mark(_: Stage) {}
+    init(sessionID: UUID, source: CaptureTriggerContext.Source, eventUptime: TimeInterval) {
+        self.sessionID = sessionID
+        self.source = source
+        self.eventUptime = eventUptime
+    }
 
-    func finish(_: Outcome) {}
+    func mark(_ stage: Stage) {
+        switch stage {
+        case .startCapture, .windowEnumerationReady, .firstFrame, .selectionStarted,
+             .windowSelected, .regionSelected, .editorReady, .clipboardWritten:
+            Self.log.notice("session=\(self.sessionID, privacy: .public) stage=\(stage.rawValue, privacy: .public) elapsedMs=\(self.elapsedMS)")
+        default:
+            Self.log.debug("session=\(self.sessionID, privacy: .public) stage=\(stage.rawValue, privacy: .public) elapsedMs=\(self.elapsedMS)")
+        }
+    }
+
+    func finish(_ outcome: Outcome) {
+        Self.log.notice("session=\(self.sessionID, privacy: .public) source=\(self.source.rawValue, privacy: .public) outcome=\(outcome.rawValue, privacy: .public) elapsedMs=\(self.elapsedMS)")
+    }
+
+    func snapshotFailed(displayID: UInt32, error: Error) {
+        let error = error as NSError
+        Self.log.error("session=\(self.sessionID, privacy: .public) display=\(displayID) error=\(error.domain, privacy: .public)/\(error.code) elapsedMs=\(self.elapsedMS)")
+    }
 }

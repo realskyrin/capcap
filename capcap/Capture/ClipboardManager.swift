@@ -31,13 +31,15 @@ struct ClipboardManager {
         }
     }
 
-    static func copyToClipboard(imageOutput: EncodedClipboardImageOutput) {
+    @discardableResult
+    static func copyToClipboard(imageOutput: EncodedClipboardImageOutput) -> Bool {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        pasteboard.setData(imageOutput.primary.data, forType: imageOutput.primary.pasteboardType)
+        let wrotePrimary = pasteboard.setData(imageOutput.primary.data, forType: imageOutput.primary.pasteboardType)
         if let tiffData = imageOutput.tiffData {
-            pasteboard.setData(tiffData, forType: .tiff)
+            return pasteboard.setData(tiffData, forType: .tiff) || wrotePrimary
         }
+        return wrotePrimary
     }
 
     static func copyToClipboard(text: String, skipHistory: Bool = false) {
