@@ -207,7 +207,7 @@
 "dragToScreenshotTranslation" = "창을 클릭하거나 영역을 선택하여 내용 번역";
 "dragToRecord" = "창을 클릭하거나 드래그하여 녹화";
 "dragToRecordAspectFree" = "창을 클릭하거나 드래그하여 녹화 · 드래그 자유 비율(R)";
-"dragToRecordAspect" = "창을 클릭하거나 드래그하여 녹화 · 드래그 %@ (R)";
+"dragToRecordAspect" = "창을 클릭하거나 드래그하여 녹화 · 비율이 %@로 잠김 · 자유가 될 때까지 R 누르기";
 
 /* Toast */
 "copiedToClipboard" = "클립보드에 복사됨";
@@ -707,6 +707,8 @@
 "magnifierLensPanelFormatHint" = "색상 형식(F)";
 "magnifierLensPanelAspectFree" = "자유";
 "magnifierLensPanelAspectHint" = "캡처 비율(R)";
+"magnifierLensPanelAspectLocked" = "비율 잠김";
+"magnifierLensPanelAspectRecovery" = "자유가 될 때까지 R 누르기";
 /* 파일 업로드 */
 "fileUploadShortcutHeader" = "파일 업로드";
 "finderUploadShortcutDefaultDisplay" = "설정 안 함";

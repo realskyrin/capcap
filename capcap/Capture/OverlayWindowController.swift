@@ -1107,7 +1107,7 @@ class OverlayWindowController {
         applySelectionAspectRatio(nextAspectRatio)
         if usesAspectRatioSelection {
             chipWindow?.updateText(Self.aspectRatioCursorChipText(for: postCaptureAction, aspectRatio: nextAspectRatio))
-            magnifierLensPanel?.refreshDisplay()
+            magnifierLensPanel?.setAspectRatio(nextAspectRatio.map(Self.aspectRatioLabel(for:)))
         }
         return true
     }
@@ -1438,7 +1438,10 @@ class OverlayWindowController {
 
     private func setupMagnifierLensPanel() {
         guard magnifierLensPanel == nil else { return }
-        let lens = MagnifierLensPanelWindow()
+        let lens = MagnifierLensPanelWindow(
+            aspectRatio: Self.persistedSelectionAspectRatio.map(Self.aspectRatioLabel(for:)),
+            allowsAspectRatioSelection: usesAspectRatioSelection
+        )
         magnifierLensPanel = lens
         magnifierLensPanelFormat = .hex
         lens.show()

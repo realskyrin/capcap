@@ -207,7 +207,7 @@
 "dragToScreenshotTranslation" = "Cliquez sur une fenêtre ou sélectionnez une zone pour traduire le contenu";
 "dragToRecord" = "Cliquez sur une fenêtre ou faites glisser pour enregistrer";
 "dragToRecordAspectFree" = "Cliquez sur une fenêtre ou faites glisser pour enregistrer · Sélection libre (R)";
-"dragToRecordAspect" = "Cliquez sur une fenêtre ou faites glisser pour enregistrer · Sélection %@ (R)";
+"dragToRecordAspect" = "Cliquez sur une fenêtre ou faites glisser pour enregistrer · Verrouillé à %@ · R jusqu’à Libre";
 
 /* Toast */
 "copiedToClipboard" = "Copié dans le presse-papiers";
@@ -707,6 +707,8 @@
 "magnifierLensPanelFormatHint" = "Format(F)";
 "magnifierLensPanelAspectFree" = "Libre";
 "magnifierLensPanelAspectHint" = "Ratio(R)";
+"magnifierLensPanelAspectLocked" = "Ratio verrouillé";
+"magnifierLensPanelAspectRecovery" = "R jusqu’à Libre";
 /* Téléversement de fichiers */
 "fileUploadShortcutHeader" = "Téléverser des fichiers";
 "finderUploadShortcutDefaultDisplay" = "Non défini";

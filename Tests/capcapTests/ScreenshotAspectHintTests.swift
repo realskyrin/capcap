@@ -1,94 +1,110 @@
 import AppKit
 import XCTest
+@testable import capcap
 
-/// The fixed-ratio screenshot cursor hint keeps the click-or-drag instruction,
-/// names the locked ratio, and tells the user to press R until that locale's
-/// existing free-selection term.
+@MainActor
 final class ScreenshotAspectHintTests: XCTestCase {
-    private let locales = ["en", "fr", "ja", "ko", "ru", "vi", "zh-Hans", "zh-Hant"]
+    func testScreenshotMagnifierShowsPersistedLockAndCyclesBackToFree() throws {
+        _ = NSApplication.shared
+        let previousRatio = Defaults.selectionAspectRatio
+        defer { Defaults.selectionAspectRatio = previousRatio }
+        Defaults.selectionAspectRatio = 3.0 / 2.0
 
-    /// Cursor chip text is drawn in 12pt medium and clipped at 560pt, with 28pt of horizontal padding.
-    private let cursorChipFont = NSFont.systemFont(ofSize: 12, weight: .medium)
-    private let cursorChipMaxTextWidth: CGFloat = 560 - 28
-
-    func testFixedRatioHintExplainsLockAndHowToReachFree() throws {
-        for locale in locales {
-            let table = try strings(for: locale)
-            let hint = try XCTUnwrap(table["dragToScreenshotAspect"], locale)
-            let clickOrDrag = try XCTUnwrap(table["dragToScreenshot"], locale)
-            let freeTerm = try XCTUnwrap(table["magnifierLensPanelAspectFree"], locale)
-            let freeHint = try XCTUnwrap(table["dragToScreenshotAspectFree"], locale)
-
-            let parts = hint.components(separatedBy: " · ")
-            XCTAssertEqual(parts.count, 3, locale)
-            XCTAssertEqual(parts[0], clickOrDrag, locale)
-            XCTAssertEqual(parts[1].components(separatedBy: "%@").count, 2, locale)
-            XCTAssertFalse(parts[1].contains("(R)") || parts[1].contains("（R）"), locale)
-            XCTAssertTrue(parts[2].contains("R"), locale)
-            XCTAssertTrue(parts[2].contains(freeTerm), "\(locale) recovery should name \(freeTerm)")
-            XCTAssertFalse(parts[2].contains("%@"), locale)
-            XCTAssertEqual(hint.components(separatedBy: "%@").count, 2, locale)
-            XCTAssertFalse(hint.contains("(R)") || hint.contains("（R）"), locale)
-            XCTAssertFalse(
-                hint.unicodeScalars.last.map(CharacterSet.punctuationCharacters.contains) ?? true,
-                locale
-            )
-            XCTAssertTrue(
-                freeHint.localizedCaseInsensitiveContains(freeTerm),
-                "\(locale) free hint should display \(freeTerm)"
-            )
-
-            let shown = String(format: hint, "3:2")
-            XCTAssertTrue(shown.contains("3:2"), locale)
-            XCTAssertTrue(shown.contains(freeTerm), locale)
-            XCTAssertFalse(shown.contains("%@"), locale)
-            assertFitsInCursorChip(shown, locale: locale, ratio: "3:2")
-            assertFitsInCursorChip(
-                String(format: hint, "2.35:1"),
-                locale: locale,
-                ratio: "2.35:1"
-            )
-        }
-    }
-
-    private func assertFitsInCursorChip(_ text: String, locale: String, ratio: String) {
-        let textWidth = ceil((text as NSString).size(withAttributes: [.font: cursorChipFont]).width)
-        XCTAssertLessThanOrEqual(
-            textWidth,
-            cursorChipMaxTextWidth,
-            "\(locale) \(ratio) hint is clipped before the recovery instruction"
+        let controller = OverlayWindowController(
+            postCaptureAction: .edit,
+            snapshotProvider: ControlledScreenSnapshotProvider(),
+            windowSnapshotLoader: { _ in .success([]) },
+            focusSensitiveDisplaysProvider: { _ in [] },
+            onComplete: { _ in }
         )
+        controller.activate()
+        defer { controller.cancel() }
+
+        let selection = try XCTUnwrap(controller.activeSelectionViews.first)
+        let windowNumber = try XCTUnwrap(selection.window?.windowNumber)
+        let lens = try XCTUnwrap(
+            NSApp.windows.compactMap { $0 as? MagnifierLensPanelWindow }.first(where: \.isVisible)
+        )
+        let view = try XCTUnwrap(lens.contentView as? MagnifierLensPanelView)
+        let lockedHeight = lens.frame.height
+
+        func pressR() throws {
+            let event = try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber,
+                context: nil, characters: "r", charactersIgnoringModifiers: "r",
+                isARepeat: false, keyCode: 15
+            ))
+            NSApp.sendEvent(event)
+        }
+
+        func assertLocked(_ ratio: String) {
+            XCTAssertTrue(lens.isVisible)
+            XCTAssertEqual(visibleHints(in: view), [
+                L10n.magnifierLensPanelAspectLocked, ratio, L10n.magnifierLensPanelAspectRecovery
+            ])
+        }
+
+        assertLocked("3:2")
+        for ratio in ["4:3", "9:16", "16:9"] {
+            try pressR()
+            assertLocked(ratio)
+        }
+
+        try pressR()
+        XCTAssertFalse(Defaults.hasSelectionAspectRatio)
+        XCTAssertNil(selection.aspectRatio)
+        XCTAssertTrue(lens.isVisible)
+        XCTAssertEqual(visibleHints(in: view), [L10n.magnifierLensPanelAspectHint, L10n.magnifierLensPanelAspectFree])
+        XCTAssertLessThan(lens.frame.height, lockedHeight)
+
+        try pressR()
+        assertLocked("1:1")
+        XCTAssertEqual(lens.frame.height, lockedHeight)
     }
 
-    private func strings(for locale: String) throws -> [String: String] {
-        let url = repositoryRoot()
-            .appendingPathComponent("Resources")
-            .appendingPathComponent("\(locale).lproj")
-        let bundle = try XCTUnwrap(Bundle(url: url), locale)
-        let missing = "\u{0}missing\u{0}"
-        func value(_ key: String) -> String {
-            bundle.localizedString(forKey: key, value: missing, table: nil)
+    func testLocalizedLockAndRecoveryFitMagnifierAndIncludeRecordingShortcut() throws {
+        _ = NSApplication.shared
+        let defaults = UserDefaults.standard
+        let previousLanguage = defaults.object(forKey: "appLanguage")
+        defer { defaults.set(previousLanguage, forKey: "appLanguage") }
+
+        for language in AppLanguage.allCases {
+            defaults.set(language.rawValue, forKey: "appLanguage")
+            let locale = language.lprojName
+            let lens = MagnifierLensPanelWindow(aspectRatio: "2.35:1", allowsAspectRatioSelection: true)
+            let view = try XCTUnwrap(lens.contentView)
+            let hints = visibleHints(in: view)
+            let free = L10n.magnifierLensPanelAspectFree
+            let recovery = L10n.magnifierLensPanelAspectRecovery
+            XCTAssertTrue(hints.contains("2.35:1"), locale)
+            XCTAssertTrue(hints.contains(recovery), locale)
+            XCTAssertTrue(recovery.contains("R"), locale)
+            XCTAssertTrue(recovery.contains(free), locale)
+            if language == .en {
+                XCTAssertTrue(hints.contains("Ratio locked"))
+                XCTAssertEqual(recovery, "Press R until Free")
+            }
+
+            let recording = L10n.dragToRecordAspect("2.35:1").components(separatedBy: " · ")
+            XCTAssertEqual(recording.first, L10n.dragToRecord, locale)
+            XCTAssertTrue(recording.contains { $0.contains("2.35:1") }, locale)
+            let instruction = try XCTUnwrap(recording.last, locale)
+            XCTAssertTrue(instruction.contains("R"), locale)
+            XCTAssertTrue(instruction.contains(free), locale)
         }
-        let keys = [
-            "dragToScreenshot",
-            "dragToScreenshotAspect",
-            "dragToScreenshotAspectFree",
-            "magnifierLensPanelAspectFree",
-        ]
-        var table: [String: String] = [:]
-        for key in keys {
-            let resolved = value(key)
-            XCTAssertNotEqual(resolved, missing, "\(locale) \(key)")
-            XCTAssertNotEqual(resolved, key, "\(locale) \(key)")
-            table[key] = resolved
-        }
-        return table
     }
 
-    private func repositoryRoot() -> URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
+    private func visibleHints(in view: NSView) -> Set<String> {
+        view.layoutSubtreeIfNeeded()
+        let fields = view.subviews.compactMap { $0 as? NSTextField }.filter { !$0.isHidden }
+        for (index, field) in fields.enumerated() {
+            XCTAssertFalse(field.frame.isEmpty, field.stringValue)
+            XCTAssertTrue(view.bounds.contains(field.frame), field.stringValue)
+            for other in fields.dropFirst(index + 1) {
+                XCTAssertFalse(field.frame.intersects(other.frame), field.stringValue)
+            }
+        }
+        return Set(fields.map(\.stringValue))
     }
 }

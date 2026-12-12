@@ -207,7 +207,7 @@
 "dragToScreenshotTranslation" = "Nhấp vào cửa sổ hoặc chọn vùng để dịch nội dung";
 "dragToRecord" = "Nhấp vào cửa sổ hoặc kéo để ghi";
 "dragToRecordAspectFree" = "Nhấp vào cửa sổ hoặc kéo để ghi · Tỷ lệ kéo tự do (R)";
-"dragToRecordAspect" = "Nhấp vào cửa sổ hoặc kéo để ghi · Kéo %@ (R)";
+"dragToRecordAspect" = "Nhấp vào cửa sổ hoặc kéo để ghi · Tỷ lệ đã khóa ở %@ · Nhấn R đến khi Tự do";
 
 /* Toast */
 "copiedToClipboard" = "Đã sao chép vào clipboard";
@@ -707,6 +707,8 @@
 "magnifierLensPanelFormatHint" = "Định dạng(F)";
 "magnifierLensPanelAspectFree" = "Tự do";
 "magnifierLensPanelAspectHint" = "Tỷ lệ ảnh(R)";
+"magnifierLensPanelAspectLocked" = "Tỷ lệ đã khóa";
+"magnifierLensPanelAspectRecovery" = "Nhấn R đến khi Tự do";
 /* Tải tệp lên */
 "fileUploadShortcutHeader" = "Tải tệp lên";
 "finderUploadShortcutDefaultDisplay" = "Chưa đặt";
