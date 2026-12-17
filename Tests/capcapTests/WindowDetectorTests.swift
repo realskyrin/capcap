@@ -1,4 +1,5 @@
 import CoreGraphics
+import os
 import XCTest
 @testable import capcap
 
@@ -50,6 +51,39 @@ final class WindowDetectorTests: XCTestCase {
         let sheetTargets = WindowDetector.targets(for: entry(id: 11, frame: raw), surfaces: [sheet],
                                                   displays: [screen], loadImage: { _ in nil })
         XCTAssertEqual(sheetTargets.map(\.frame), [inner, raw])
+    }
+
+    func testSuppressesTransparentCGWindowShellAroundEmbeddedSheet() {
+        let hostFrame = CGRect(x: 488, y: 271, width: 760, height: 560)
+        let shellFrame = CGRect(x: 663, y: 339, width: 410, height: 423)
+        let sheetFrame = CGRect(x: 738, y: 414, width: 260, height: 273)
+        let host = entry(id: 38176, frame: hostFrame)
+        let shell = entry(id: 38180, frame: shellFrame)
+        let sheet = PopupAccessibility.Surface(frame: sheetFrame, role: "AXSheet", subrole: "",
+                                               hostFrame: hostFrame, embedded: true)
+
+        XCTAssertEqual(
+            WindowDetector.transparentShellIDs(
+                for: [shell, host], surfaces: [host.id: [sheet]]
+            ),
+            Set([shell.id])
+        )
+    }
+
+    func testKeepsIndependentWindowWhenItDoesNotContainEmbeddedSheet() {
+        let hostFrame = CGRect(x: 488, y: 271, width: 760, height: 560)
+        let otherFrame = CGRect(x: 20, y: 40, width: 410, height: 423)
+        let sheetFrame = CGRect(x: 738, y: 414, width: 260, height: 273)
+        let host = entry(id: 38176, frame: hostFrame)
+        let other = entry(id: 38180, frame: otherFrame)
+        let sheet = PopupAccessibility.Surface(frame: sheetFrame, role: "AXSheet", subrole: "",
+                                               hostFrame: hostFrame, embedded: true)
+
+        XCTAssertTrue(
+            WindowDetector.transparentShellIDs(
+                for: [other, host], surfaces: [host.id: [sheet]]
+            ).isEmpty
+        )
     }
 
     func testWindowAndNestedSheetShareAnIDWithoutSharingASelection() {
@@ -226,6 +260,147 @@ final class WindowDetectorTests: XCTestCase {
         _ = detect(entry(id: 4, frame: frame), behind: card)
         _ = detect(entry(id: 5, layer: 8, frame: frame), behind: front)
         XCTAssertEqual(captures, [3, 4, 5])
+    }
+
+    func testProcessesUnderPointerComeFirstWithoutSplittingSheetAndHost() {
+        let frame = CGRect(x: -410, y: -50, width: 400, height: 320)
+        let away = entry(id: 1, pid: 10, frame: frame.offsetBy(dx: 500, dy: 0))
+        let overlay = entry(id: 2, pid: 20, layer: 2006, frame: frame)
+        let sheet = entry(id: 3, pid: 30, frame: frame.insetBy(dx: 50, dy: 50))
+        let behind = entry(id: 4, pid: 40, frame: frame)
+        let host = entry(id: 5, pid: 30, frame: frame)
+        let inventory = WindowDetector.Inventory(entries: [away, overlay, sheet, behind, host], displays: [],
+                                                 pointer: CGPoint(x: frame.midX, y: frame.midY))
+        XCTAssertEqual(inventory.prioritizedProcesses().map { $0.entries.map(\.id) }, [[2], [3, 5], [4], [1]])
+    }
+
+    func testReadyWindowDoesNotWaitForUnrelatedProcess() throws {
+        let frame = CGRect(x: 50, y: 50, width: 400, height: 300)
+        let hit = entry(id: 1, pid: 10, frame: frame)
+        let away = entry(id: 2, pid: 20, frame: frame.offsetBy(dx: 500, dy: 0))
+        let inventory = WindowDetector.Inventory(entries: [away, hit], displays: [],
+                                                 pointer: CGPoint(x: 150, y: 150))
+        let detector = WindowDetector()
+        detector.beginProgressiveSnapshot(in: inventory, pending: inventory.entries, confirmed: [])
+        let slow = DispatchSemaphore(value: 0)
+        let received = OSAllocatedUnfairLock<[DetectedWindow]?>(initialState: nil)
+        let ready = expectation(description: "无关进程尚未返回时，指针下的窗口已经可选")
+        let queue = WindowDetector.enumerateProcesses(inventory.prioritizedProcesses(), using: { group in
+            if group.entries.first?.pid == away.pid { slow.wait() }
+            return .success(group.entries.map(\.target))
+        }) { group, result in
+            guard group.entries.first?.pid == hit.pid, case .success(let targets) = result else { return }
+            received.withLock { $0 = targets }
+            ready.fulfill()
+        }
+        defer { slow.signal(); queue.waitUntilAllOperationsAreFinished() }
+        wait(for: [ready], timeout: 2)
+        let targets = try XCTUnwrap(received.withLock { $0 })
+        detector.stage([hit], with: targets, in: inventory)
+        XCTAssertNil(detector.windowAt(cgPoint: inventory.pointer))
+        detector.resolve([hit])
+        XCTAssertEqual(detector.windowAt(cgPoint: inventory.pointer)?.windowID, hit.id)
+        XCTAssertTrue(detector.isPreparingInitialSnapshot)
+        XCTAssertNil(detector.target(id: away.id, frame: away.frame))
+        XCTAssertEqual(detector.refinedWindows.map(\.windowID), [hit.id])
+    }
+
+    func testPendingOverlayBlocksOnlyItsOwnRegionUntilItsRealCardIsKnown() {
+        let host = entry(id: 1, pid: 10, frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+        let overlay = entry(id: 2, pid: 20, layer: 2006, frame: CGRect(x: 20, y: 20, width: 300, height: 200))
+        let inventory = WindowDetector.Inventory(entries: [overlay, host], displays: [], pointer: CGPoint(x: 450, y: 50))
+        let detector = WindowDetector()
+        detector.beginProgressiveSnapshot(in: inventory, pending: inventory.entries, confirmed: [])
+        detector.resolve([host])
+        let inside = CGPoint(x: 100, y: 100)
+        let margin = CGPoint(x: 35, y: 35)
+        XCTAssertEqual(detector.windowAt(cgPoint: inventory.pointer)?.windowID, host.id)
+        // 移鼠及提前按下后补发的点击都不能穿透尚未识别的高层透明壳。
+        XCTAssertNil(detector.windowAt(cgPoint: inside))
+        XCTAssertNil(detector.windowAt(cgPoint: margin))
+        let card = DetectedWindow(name: "Card", windowID: overlay.id, layer: overlay.layer,
+                                  frame: overlay.frame.insetBy(dx: 40, dy: 40), isTransientCard: true)
+        detector.stage([overlay], with: [card], in: inventory)
+        XCTAssertNil(detector.windowAt(cgPoint: inside))
+        detector.resolve([overlay])
+        XCTAssertEqual(detector.windowAt(cgPoint: inside)?.frame, card.frame)
+        XCTAssertEqual(detector.windowAt(cgPoint: margin)?.windowID, host.id)
+        XCTAssertEqual(detector.target(id: card.windowID, frame: card.frame)?.usesCompositedScreenBackdrop, true)
+    }
+
+    func testEmptyOverlayUnblocksSheetWithoutSelectingItsTransparentOuterFrame() {
+        let host = entry(id: 1, pid: 10, frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+        let shell = entry(id: 2, pid: 10, frame: host.frame.insetBy(dx: 100, dy: 100))
+        let overlay = entry(id: 3, pid: 20, layer: 2006, frame: host.frame)
+        let sheet = DetectedWindow(name: "Sheet", windowID: host.id, layer: 0,
+                                   frame: shell.frame.insetBy(dx: 75, dy: 75),
+                                   requiresCompositedScreenBackdrop: true, isTransientCard: true)
+        let inventory = WindowDetector.Inventory(entries: [overlay, shell, host], displays: [],
+                                                 pointer: CGPoint(x: 250, y: 250))
+        let detector = WindowDetector()
+        detector.beginProgressiveSnapshot(in: inventory, pending: inventory.entries, confirmed: [])
+        detector.stage([shell, host], with: [sheet, host.target], in: inventory)
+        detector.resolve([shell, host])
+        XCTAssertNil(detector.windowAt(cgPoint: inventory.pointer))
+        detector.stage([overlay], with: [], in: inventory)
+        detector.resolve([overlay])
+        XCTAssertEqual(detector.windowAt(cgPoint: inventory.pointer)?.frame, sheet.frame)
+        XCTAssertEqual(detector.windowAt(cgPoint: CGPoint(x: 110, y: 110))?.frame, host.frame)
+        XCTAssertNil(detector.target(id: shell.id, frame: shell.frame))
+        detector.clear()
+        XCTAssertNil(detector.windowAt(cgPoint: inventory.pointer))
+        XCTAssertFalse(detector.isPreparingInitialSnapshot)
+    }
+
+    func testEarlyHoverDoesNotCommitHostBeforeVisualPopupOnPressedDisplay() throws {
+        let left = ScreenSnapshotTarget(displayID: 1, bounds: CGRect(x: -600, y: 0, width: 600, height: 400), scale: 1)
+        let right = ScreenSnapshotTarget(displayID: 2, bounds: CGRect(x: 0, y: 0, width: 600, height: 400), scale: 2)
+        let host = entry(id: 1, frame: left.bounds.union(right.bounds)).target
+        let popup = CGRect(x: -450, y: 100, width: 160, height: 120)
+        let pressed = CGPoint(x: -400, y: 110)
+        let detector = WindowDetector()
+        detector.apply([host])
+        detector.beginVisualDetection(on: left)
+        let hover = try XCTUnwrap(detector.windowAt(cgPoint: pressed))
+        XCTAssertEqual(hover.frame, host.frame)
+        XCTAssertTrue(detector.shouldDeferClick(on: hover, at: pressed))
+        XCTAssertFalse(detector.shouldDeferClick(on: hover, at: CGPoint(x: 40, y: 110)))
+        var native = host
+        native.isTransientCard = true
+        XCTAssertFalse(detector.shouldDeferClick(on: native, at: pressed))
+        detector.setVisualFrames([popup], displayID: left.displayID)
+        let target = try XCTUnwrap(detector.windowAt(cgPoint: pressed))
+        XCTAssertEqual(target.windowID, host.windowID)
+        XCTAssertEqual(target.frame, popup)
+        XCTAssertFalse(detector.shouldDeferClick(on: target, at: pressed))
+        XCTAssertFalse(detector.finishVisualDetection(on: left.displayID))
+        detector.beginVisualDetection(on: right)
+        XCTAssertTrue(detector.finishVisualDetection(on: right.displayID))
+        XCTAssertFalse(detector.shouldDeferClick(on: hover, at: CGPoint(x: 40, y: 110)))
+    }
+
+    func testTimedOutOverlayStillBlocksClicksAfterBackgroundRefresh() {
+        let host = entry(id: 1, pid: 10, frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+        let overlay = entry(id: 2, pid: 20, layer: 2006, frame: CGRect(x: 20, y: 20, width: 300, height: 200))
+        let background = entry(id: 3, pid: 30, frame: host.frame.offsetBy(dx: 800, dy: 0))
+        let inventory = WindowDetector.Inventory(entries: [overlay, host, background], displays: [], pointer: CGPoint(x: 50, y: 50))
+        let detector = WindowDetector()
+        detector.beginProgressiveSnapshot(in: inventory, pending: inventory.entries, confirmed: [])
+        detector.resolve([host])
+        detector.apply(detector.refinedWindows + [background.target], unrefinedWindowIDs: [background.id],
+                       preservingPendingIn: inventory)
+        XCTAssertFalse(detector.isPreparingInitialSnapshot)
+        XCTAssertEqual(detector.overlayWindowLevel.rawValue, overlay.layer + 1)
+        XCTAssertNil(detector.windowAt(cgPoint: inventory.pointer))
+        XCTAssertNil(detector.target(id: overlay.id, frame: overlay.frame))
+        XCTAssertEqual(detector.windowAt(cgPoint: CGPoint(x: 450, y: 50))?.windowID, host.id)
+        XCTAssertTrue(detector.confirmRegularWindow(background.id))
+        detector.apply(detector.refinedWindows, preservingPendingIn: inventory)
+        XCTAssertNil(detector.windowAt(cgPoint: inventory.pointer))
+        XCTAssertEqual(detector.windowAt(cgPoint: CGPoint(x: 850, y: 50))?.windowID, background.id)
+        detector.clear()
+        detector.apply([host.target])
+        XCTAssertEqual(detector.windowAt(cgPoint: inventory.pointer)?.windowID, host.id)
     }
 
     func testOnlyReorderedOverlappingWindowsBecomeUnstable() {

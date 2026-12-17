@@ -47,10 +47,15 @@ enum WindowDetectionError: Error {
 
 final class WindowDetector {
     private var windows: [DetectedWindow] = []
+    // 尚未识别的外框只参与遮挡判断，不能作为可点击或导出的窗口。
+    private var pendingWindowIDs = Set<CGWindowID>()
     var isPreparingInitialSnapshot = false
     private(set) var unrefinedWindowIDs = Set<CGWindowID>()
-    var refinedWindows: [DetectedWindow] { windows.filter { !unrefinedWindowIDs.contains($0.windowID) } }
+    var refinedWindows: [DetectedWindow] {
+        windows.filter { !pendingWindowIDs.contains($0.windowID) && !unrefinedWindowIDs.contains($0.windowID) }
+    }
     private var visualFrames = [CGDirectDisplayID: [CGRect]]()
+    private var pendingVisualDisplays = [CGDirectDisplayID: CGRect]()
     private static let screenSaverLayer = Int(CGWindowLevelForKey(.screenSaverWindow))
     private static let popUpMenuLayer = Int(CGWindowLevelForKey(.popUpMenuWindow))
     private static let statusLayer = Int(CGWindowLevelForKey(.statusWindow))
@@ -169,6 +174,17 @@ final class WindowDetector {
             return entries.flatMap { byID[$0.id] ?? [] }
         }
 
+        /// 先处理指针处从前到后的窗口。按进程分组，避免把弹窗、透明外壳和宿主拆开。
+        func prioritizedProcesses() -> [Self] {
+            let groups = Dictionary(grouping: entries, by: \.pid)
+            var seen = Set<pid_t>()
+            let underPointer = entries.filter { $0.frame.insetBy(dx: -1, dy: -1).contains(pointer) }
+            return (underPointer + entries).compactMap { entry in
+                guard seen.insert(entry.pid).inserted, let group = groups[entry.pid] else { return nil }
+                return Self(entries: group, displays: displays, pointer: pointer)
+            }
+        }
+
         func changedIDs(comparedTo other: Self) -> Set<CGWindowID> {
             let previous = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
             let current = Dictionary(uniqueKeysWithValues: other.entries.map { ($0.id, $0) })
@@ -203,6 +219,36 @@ final class WindowDetector {
         rect.isNull ? 0 : rect.width * rect.height
     }
 
+    /// 找出 WindowServer 为 AX 内嵌弹层额外报告的透明外壳。
+    ///
+    /// 有些 AppKit 弹窗会同时出现一扇较小的 CGWindow 和一个较大的宿主窗口。
+    /// AX 只把真实内容报告为宿主里的 AXSheet，较小的 CGWindow 只负责材质、圆角和阴影。
+    /// 这种外壳不能参与鼠标命中，否则选择框会覆盖透明留白。
+    static func transparentShellIDs(
+        for entries: [Entry], surfaces: [CGWindowID: [PopupAccessibility.Surface]]
+    ) -> Set<CGWindowID> {
+        var shellIDs = Set<CGWindowID>()
+        for host in entries {
+            let embeddedSurfaces = (surfaces[host.id] ?? []).filter { surface in
+                surface.embedded && surface.hostFrame.map { approximatelyEqual($0, host.frame) } == true
+            }
+            guard !embeddedSurfaces.isEmpty else { continue }
+            for shell in entries where shell.pid == host.pid && shell.id != host.id {
+                // 只处理没有自己 AX 内容、且完整位于宿主内部的较小窗口，避免误伤真正独立的浮动窗口。
+                guard (surfaces[shell.id] ?? []).isEmpty,
+                      !approximatelyEqual(shell.frame, host.frame),
+                      host.frame.insetBy(dx: -1, dy: -1).contains(shell.frame),
+                      area(shell.frame) < area(host.frame) else { continue }
+                guard embeddedSurfaces.contains(where: { surface in
+                    !approximatelyEqual(shell.frame, surface.frame)
+                        && shell.frame.insetBy(dx: -1, dy: -1).contains(surface.frame)
+                }) else { continue }
+                shellIDs.insert(shell.id)
+            }
+        }
+        return shellIDs
+    }
+
     static func visibleFrame(_ frame: CGRect, in displays: [ScreenSnapshotTarget]) -> CGRect {
         displays.reduce(CGRect.null) { $0.union(frame.intersection($1.bounds)) }
     }
@@ -225,45 +271,80 @@ final class WindowDetector {
         }
     }
 
+    /// 先提交指针处的进程，每个进程的结果独立交付，不让无关应用的 AX 超时阻塞悬停。
+    static func enumerateProcesses(_ groups: [Inventory], using loader: @escaping WindowSnapshotLoader,
+                                   onLoaded: @escaping @Sendable () -> Void = {},
+                                   onResult: @escaping @Sendable (Inventory, Result<[DetectedWindow], WindowDetectionError>) -> Void) -> OperationQueue {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 3
+        queue.qualityOfService = .userInitiated
+        let finish = BlockOperation(block: onLoaded)
+        for group in groups {
+            let work = BlockOperation {
+                onResult(group, loader(group))
+            }
+            finish.addDependency(work)
+            queue.addOperation(work)
+        }
+        queue.addOperation(finish)
+        return queue
+    }
+
     static func snapshot(_ inventory: Inventory) -> Result<[DetectedWindow], WindowDetectionError> {
         let trusted = AXIsProcessTrusted()
+        let groups = Dictionary(grouping: inventory.entries, by: \.pid)
+        // 逐进程识别和弹窗复核通常只查一个应用，直接在当前工作线程处理，避免嵌套队列。
+        if groups.count == 1, let pid = inventory.entries.first?.pid {
+            return .success(processTargets(pid: pid, entries: inventory.entries, inventory: inventory, trusted: trusted))
+        }
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 3
         queue.qualityOfService = .userInitiated
         let results = TargetResults()
-        for (pid, entries) in Dictionary(grouping: inventory.entries, by: \.pid) {
+        for (pid, entries) in groups {
             queue.addOperation {
-                var loadImage: (Entry) -> NSImage? = { $0.captureImage() }
-                if entries.count == 1, let entry = entries.first,
-                   entry.layer == statusLayer + 1, entry.name == "MenuBarAgent",
-                   let display = inventory.displays.first(where: { $0.bounds == entry.frame }),
-                   NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.MenuBarAgent" {
-                    // 系统菜单栏用整屏窗口绘制刘海。只有栏外像素全部透明时才能跳过弹窗枚举。
-                    let menuBarImage = entry.captureImage()
-                    if let menuBarImage, containsOnlyMenuBarPixels(menuBarImage, on: display) { return }
-                    // 该进程此时仅有这扇窗口，复用本次结果，采集超时也只等待一次。
-                    loadImage = { _ in menuBarImage }
-                }
-                var surfaces = [CGWindowID: [PopupAccessibility.Surface]]()
-                if trusted {
-                    for surface in PopupAccessibility.surfaces(for: pid, windows: entries, pointer: inventory.pointer) {
-                        if let entry = owner(of: surface, among: entries) {
-                            surfaces[entry.id, default: []].append(surface)
-                        }
-                    }
-                }
-                var frontWindows = [DetectedWindow]()
-                for entry in entries {
-                    let detected = targets(for: entry, surfaces: surfaces[entry.id] ?? [],
-                                           displays: inventory.displays, behind: frontWindows, loadImage: loadImage)
-                    results.set(detected, for: entry.id)
-                    frontWindows.append(contentsOf: detected)
+                let targets = processTargets(pid: pid, entries: entries, inventory: inventory, trusted: trusted)
+                for (id, windows) in Dictionary(grouping: targets, by: \.windowID) {
+                    results.set(windows, for: id)
                 }
             }
         }
         queue.waitUntilAllOperationsAreFinished()
         // AX 与独立图可并行读取，合并时始终恢复 WindowServer 的前后顺序。
         return .success(inventory.entries.flatMap { results.targets[$0.id] ?? [] })
+    }
+
+    private static func processTargets(pid: pid_t, entries: [Entry], inventory: Inventory, trusted: Bool) -> [DetectedWindow] {
+        var loadImage: (Entry) -> NSImage? = { $0.captureImage() }
+        if entries.count == 1, let entry = entries.first,
+           entry.layer == statusLayer + 1, entry.name == "MenuBarAgent",
+           let display = inventory.displays.first(where: { $0.bounds == entry.frame }),
+           NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.MenuBarAgent" {
+            // 系统菜单栏用整屏窗口绘制刘海。只有栏外像素全部透明时才能跳过弹窗枚举。
+            let menuBarImage = entry.captureImage()
+            if let menuBarImage, containsOnlyMenuBarPixels(menuBarImage, on: display) { return [] }
+            // 该进程此时仅有这扇窗口，复用本次结果，采集超时也只等待一次。
+            loadImage = { _ in menuBarImage }
+        }
+        var surfaces = [CGWindowID: [PopupAccessibility.Surface]]()
+        if trusted {
+            for surface in PopupAccessibility.surfaces(for: pid, windows: entries, pointer: inventory.pointer) {
+                if let entry = owner(of: surface, among: entries) {
+                    surfaces[entry.id, default: []].append(surface)
+                }
+            }
+        }
+        let transparentShellIDs = Self.transparentShellIDs(for: entries, surfaces: surfaces)
+        var frontWindows = [DetectedWindow]()
+        for entry in entries {
+            if transparentShellIDs.contains(entry.id) {
+                continue
+            }
+            let detected = targets(for: entry, surfaces: surfaces[entry.id] ?? [],
+                                   displays: inventory.displays, behind: frontWindows, loadImage: loadImage)
+            frontWindows.append(contentsOf: detected)
+        }
+        return frontWindows
     }
 
     static func containsOnlyMenuBarPixels(_ image: NSImage, on display: ScreenSnapshotTarget) -> Bool {
@@ -401,10 +482,48 @@ final class WindowDetector {
         }
     }
 
-    func apply(_ detectedWindows: [DetectedWindow], unrefinedWindowIDs: Set<CGWindowID> = []) {
+    func apply(_ detectedWindows: [DetectedWindow], unrefinedWindowIDs: Set<CGWindowID> = [],
+               preservingPendingIn inventory: Inventory? = nil) {
         isPreparingInitialSnapshot = false
-        windows = detectedWindows
+        pendingWindowIDs.subtract(unrefinedWindowIDs)
+        if let inventory, !pendingWindowIDs.isEmpty {
+            // 超时或读取失败时，未知前窗仍遮挡原位置，不能把暂存的点击补发给后窗。
+            let unresolved = inventory.entries.filter { pendingWindowIDs.contains($0.id) }
+            windows = inventory.orderedTargets(detectedWindows + unresolved.map(\.target))
+        } else {
+            pendingWindowIDs.removeAll()
+            windows = detectedWindows
+        }
         self.unrefinedWindowIDs = unrefinedWindowIDs
+    }
+
+    func beginProgressiveSnapshot(in inventory: Inventory, pending: [Entry], confirmed: [DetectedWindow]) {
+        isPreparingInitialSnapshot = true
+        unrefinedWindowIDs.removeAll()
+        pendingWindowIDs = Set(pending.map(\.id))
+        windows = inventory.orderedTargets(confirmed + pending.map(\.target))
+    }
+
+    // 先记录真实轮廓供其他进程核对遮挡。冻结和弹窗复核完成前，这组窗口仍不可选。
+    func stage(_ entries: [Entry], with targets: [DetectedWindow], in inventory: Inventory) {
+        let ids = Set(entries.map(\.id))
+        windows = inventory.orderedTargets(windows.filter { !ids.contains($0.windowID) } + targets)
+    }
+
+    /// 透明外壳可能先于真实卡片关闭。只有卡片前方的轮廓未返回时才推迟冻结像素比对。
+    func popupValidationOrder(for ids: Set<CGWindowID>, loading: Set<CGWindowID>) -> [DetectedWindow]? {
+        for (index, target) in windows.enumerated() where ids.contains(target.windowID) && target.silhouette != nil {
+            if windows[..<index].contains(where: { loading.contains($0.windowID) && $0.frame.intersects(target.frame) }) {
+                return nil
+            }
+        }
+        return windows
+    }
+
+    func resolve(_ entries: [Entry], keeping isStable: (DetectedWindow) -> Bool = { _ in true }) {
+        let ids = Set(entries.map(\.id))
+        pendingWindowIDs.subtract(ids)
+        windows.removeAll { ids.contains($0.windowID) && !isStable($0) }
     }
 
     func confirmRegularWindow(_ id: CGWindowID) -> Bool {
@@ -413,12 +532,30 @@ final class WindowDetector {
 
     func clear() {
         isPreparingInitialSnapshot = false
+        pendingWindowIDs.removeAll()
         windows.removeAll()
         unrefinedWindowIDs.removeAll()
         visualFrames.removeAll()
+        pendingVisualDisplays.removeAll()
+    }
+
+    func beginVisualDetection(on display: ScreenSnapshotTarget) {
+        pendingVisualDisplays[display.displayID] = display.bounds
+    }
+
+    @discardableResult
+    func finishVisualDetection(on displayID: CGDirectDisplayID) -> Bool {
+        pendingVisualDisplays.removeValue(forKey: displayID) != nil
+    }
+
+    func shouldDeferClick(on window: DetectedWindow, at point: CGPoint) -> Bool {
+        // 自绘弹窗和整窗共用 ID。悬停可先显示宿主，点击只等按下位置所在屏幕的识别。
+        unrefinedWindowIDs.contains(window.windowID)
+            || (window.isOrdinaryWindow && pendingVisualDisplays.values.contains { $0.contains(point) })
     }
 
     func setVisualFrames(_ frames: [CGRect], displayID: CGDirectDisplayID) {
+        finishVisualDetection(on: displayID)
         visualFrames[displayID] = frames.sorted { Self.area($0) < Self.area($1) }
     }
 
@@ -441,11 +578,12 @@ final class WindowDetector {
     }
 
     var overlayWindowLevel: NSWindow.Level {
-        let highest = windows.filter(\.isTransientCard).map(\.layer).max() ?? 0
+        let highest = windows.filter { $0.isTransientCard || pendingWindowIDs.contains($0.windowID) }.map(\.layer).max() ?? 0
         return NSWindow.Level(rawValue: max(Self.screenSaverLayer, highest + 1))
     }
 
     func target(id: CGWindowID, frame: CGRect) -> DetectedWindow? {
+        guard !pendingWindowIDs.contains(id) else { return nil }
         // 同一宿主可能承载多个弹窗；整窗和子选区必须用几何一起匹配。
         if let native = windows.first(where: { $0.windowID == id && Self.approximatelyEqual($0.frame, frame) }) { return native }
         guard let host = windows.first(where: { $0.windowID == id && $0.layer == 0 && $0.frame.contains(frame) }),
@@ -455,7 +593,14 @@ final class WindowDetector {
     }
 
     func windowAt(cgPoint: CGPoint) -> DetectedWindow? {
-        guard let i = windows.firstIndex(where: { $0.isSelectableCaptureTarget && $0.contains(cgPoint) }) else { return nil }
-        return visualTarget(at: cgPoint, in: i) ?? windows[i]
+        for (index, window) in windows.enumerated() {
+            if pendingWindowIDs.contains(window.windowID) {
+                // 用本次悬停或按下的位置核对遮挡。AX 边界允许有 1pt 舍入误差，高层透明壳也可能包含卡片。
+                if window.frame.insetBy(dx: -1, dy: -1).contains(cgPoint) { return nil }
+            } else if window.isSelectableCaptureTarget && window.contains(cgPoint) {
+                return visualTarget(at: cgPoint, in: index) ?? window
+            }
+        }
+        return nil
     }
 }

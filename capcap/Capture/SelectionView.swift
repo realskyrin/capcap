@@ -30,6 +30,7 @@ extension SelectionViewDelegate {
 class SelectionView: NSView {
     weak var delegate: SelectionViewDelegate?
     var onFirstDrawCompleted: (() -> Void)?
+    var onFirstWindowHighlightDrawn: (() -> Void)?
     var onFirstFramePresented: (() -> Void)?
     private var firstFrameDisplayLink: CADisplayLink?
     private var didReportFirstDraw = false
@@ -120,6 +121,7 @@ class SelectionView: NSView {
         firstFrameDisplayLink?.invalidate()
         firstFrameDisplayLink = nil
         onFirstDrawCompleted = nil
+        onFirstWindowHighlightDrawn = nil
         onFirstFramePresented = nil
     }
 
@@ -138,6 +140,7 @@ class SelectionView: NSView {
     /// output keeps the real window dimensions.
     private var hoverWindowFullRect: NSRect?
     private var hoverWindowID: CGWindowID?
+    private var hoverNeedsConfirmation = false
 
     /// Pending window selection — confirmed on mouseUp if no significant drag occurs.
     private var pendingWindowRect: NSRect?
@@ -173,7 +176,7 @@ class SelectionView: NSView {
         // 只检查按下位置命中的窗口。鼠标之后移到另一块屏也不改变这次点选的目标。
         updateWindowHover(screenPoint: click.point)
         if hoverWindowID == nil, detector.isPreparingInitialSnapshot { return false }
-        if let id = hoverWindowID, detector.unrefinedWindowIDs.contains(id) {
+        if let id = hoverWindowID, hoverNeedsConfirmation {
             deferredWindowClick = (click.point, id)
             return false
         }
@@ -328,16 +331,17 @@ class SelectionView: NSView {
         if state == .idle, hoverWindowRect != nil || awaitingWindows {
             pendingWindowRect = hoverWindowFullRect ?? hoverWindowRect
             pendingWindowID = hoverWindowID
+            let unresolvedHost = hoverNeedsConfirmation
             hoverWindowRect = nil
             hoverWindowFullRect = nil
             hoverWindowID = nil
+            hoverNeedsConfirmation = false
             selectionOrigin = point
             dragStart = point
             selectionRect = NSRect(origin: point, size: .zero)
             state = .drawing
             dragAction = .drawNew
             delegate?.selectionDidStart(reason: .newSelection)
-            let unresolvedHost = pendingWindowID.map { windowDetector?.unrefinedWindowIDs.contains($0) == true } ?? false
             if awaitingWindows || unresolvedHost, let screenPoint = window?.convertPoint(toScreen: event.locationInWindow) {
                 // 首帧可以早于窗口边界。暂存按下位置，超过拖动阈值就转为手动框选。
                 deferredWindowClick = (screenPoint, pendingWindowID)
@@ -626,6 +630,7 @@ class SelectionView: NSView {
                 clearHover()
                 return
             }
+            hoverNeedsConfirmation = detector.shouldDeferClick(on: detected, at: cgPoint)
             if hoverWindowRect != clamped
                 || hoverWindowFullRect != viewRect
                 || hoverWindowID != detected.windowID {
@@ -641,6 +646,7 @@ class SelectionView: NSView {
     }
 
     private func clearHover() {
+        hoverNeedsConfirmation = false
         if hoverWindowRect != nil {
             hoverWindowRect = nil
             hoverWindowFullRect = nil
@@ -681,6 +687,9 @@ class SelectionView: NSView {
             context.stroke(hoverRect.insetBy(dx: -1.5, dy: -1.5))
             // Size label
             drawSizeLabel(context: context, rect: hoverRect)
+            // 首帧可能只有冻结桌面，单独记录真正画出吸附框的时点。
+            onFirstWindowHighlightDrawn?()
+            onFirstWindowHighlightDrawn = nil
             return
         }
 

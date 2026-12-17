@@ -116,6 +116,34 @@ final class TransientContentBoundsTests: XCTestCase {
         XCTAssertEqual(alpha[(output.height - 1) * output.width], 255)
     }
 
+    func testFrozenCardWaitsOnlyForOverlappingFrontShellBeforePixelValidation() throws {
+        let source = try makeImage(width: 40, height: 30) { x, y in
+            (4..<34).contains(x) && (3..<26).contains(y) ? 255 : 0
+        }
+        let screen = ScreenSnapshotTarget(displayID: 1, bounds: CGRect(x: 0, y: 0, width: 400, height: 300), scale: 1)
+        let shell = WindowDetector.Entry(pid: 1, id: 1, layer: 2007, frame: screen.bounds, alpha: 1, name: "Shell")
+        let card = WindowDetector.Entry(pid: 2, id: 2, layer: 2006, frame: CGRect(x: 110, y: 20, width: 40, height: 30),
+                                        alpha: 1, name: "Card")
+        let other = WindowDetector.Entry(pid: 3, id: 3, layer: 0, frame: screen.bounds, alpha: 1, name: "Editor")
+        let away = WindowDetector.Entry(pid: 4, id: 4, layer: 2007, frame: card.frame.offsetBy(dx: 100, dy: 0),
+                                        alpha: 1, name: "Panel")
+        let inventory = WindowDetector.Inventory(entries: [shell, away, card, other], displays: [screen],
+                                                 pointer: CGPoint(x: 120, y: 30))
+        let target = try XCTUnwrap(WindowDetector.targets(for: card, surfaces: [], displays: [screen], loadImage: { _ in source }).first)
+        XCTAssertNotNil(target.silhouette)
+        let detector = WindowDetector()
+        detector.beginProgressiveSnapshot(in: inventory, pending: inventory.entries, confirmed: [])
+        detector.stage([card], with: [target], in: inventory)
+        XCTAssertNil(detector.popupValidationOrder(for: [card.id], loading: [shell.id, away.id, other.id]))
+        detector.stage([shell], with: [], in: inventory)
+        detector.resolve([shell])
+        let order = try XCTUnwrap(detector.popupValidationOrder(for: [card.id], loading: [away.id, other.id]))
+        XCTAssertEqual(order.map(\.windowID), [away.id, card.id, other.id])
+        XCTAssertNil(detector.windowAt(cgPoint: inventory.pointer))
+        detector.resolve([card])
+        XCTAssertEqual(detector.windowAt(cgPoint: inventory.pointer)?.frame, target.frame)
+    }
+
     func testFrozenCropJoinsBothDisplaysAtHighestScaleAndKeepsPixelsOnTheirSide() throws {
         let left = ScreenSnapshotTarget(displayID: 1, bounds: CGRect(x: -20, y: 0, width: 20, height: 12), scale: 1)
         let right = ScreenSnapshotTarget(displayID: 2, bounds: CGRect(x: 0, y: 0, width: 20, height: 12), scale: 2)

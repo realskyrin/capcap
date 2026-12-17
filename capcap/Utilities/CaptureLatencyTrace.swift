@@ -52,6 +52,7 @@ final class CaptureLatencyTrace: Sendable {
         case overlayOrderedFront = "overlay-ordered-front"
         case firstDrawCompleted = "first-draw-completed"
         case firstFrame = "first-frame"
+        case firstWindowHighlightDrawn = "first-window-highlight-drawn"
         case selectionStarted = "selection-started"
         case regionSelected = "region-selected"
         case windowSelected = "window-selected"
@@ -82,7 +83,7 @@ final class CaptureLatencyTrace: Sendable {
 
     func mark(_ stage: Stage) {
         switch stage {
-        case .startCapture, .windowEnumerationReady, .firstFrame, .selectionStarted,
+        case .startCapture, .windowEnumerationReady, .firstFrame, .firstWindowHighlightDrawn, .selectionStarted,
              .windowSelected, .regionSelected, .editorReady, .clipboardWritten:
             Self.log.notice("session=\(self.sessionID, privacy: .public) stage=\(stage.rawValue, privacy: .public) elapsedMs=\(self.elapsedMS)")
         default:
