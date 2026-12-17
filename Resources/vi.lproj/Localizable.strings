@@ -208,6 +208,8 @@
 "dragToRecord" = "Nhấp vào cửa sổ hoặc kéo để ghi";
 "dragToRecordAspectFree" = "Nhấp vào cửa sổ hoặc kéo để ghi · Tỷ lệ kéo tự do (R)";
 "dragToRecordAspect" = "Nhấp vào cửa sổ hoặc kéo để ghi · Kéo %@ (R)";
+"selectionDetectionModeElements" = "Phát hiện phần tử giao diện · Tab: cửa sổ";
+"selectionDetectionModeWindows" = "Phát hiện cửa sổ · Tab: phần tử giao diện";
 
 /* Toast */
 "copiedToClipboard" = "Đã sao chép vào clipboard";

@@ -208,6 +208,8 @@
 "dragToRecord" = "Click window or drag to record";
 "dragToRecordAspectFree" = "Click window or drag to record · Drag selection free ratio (R)";
 "dragToRecordAspect" = "Click window or drag to record · Drag selection %@ (R)";
+"selectionDetectionModeElements" = "Detect UI elements · Tab: windows";
+"selectionDetectionModeWindows" = "Detect windows · Tab: UI elements";
 
 /* Toast */
 "copiedToClipboard" = "Copied to clipboard";

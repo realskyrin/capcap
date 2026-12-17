@@ -208,6 +208,8 @@
 "dragToRecord" = "點選視窗或拖曳以錄製";
 "dragToRecordAspectFree" = "點選視窗或拖曳以錄製 · 框選自由比例（R）";
 "dragToRecordAspect" = "點選視窗或拖曳以錄製 · 框選 %@（R）";
+"selectionDetectionModeElements" = "偵測介面元素 · Tab 切換視窗";
+"selectionDetectionModeWindows" = "偵測視窗 · Tab 切換介面元素";
 
 /* Toast */
 "copiedToClipboard" = "已複製到剪貼簿";

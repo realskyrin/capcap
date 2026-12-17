@@ -88,6 +88,8 @@ class OverlayWindowController {
     private var activeEditorContext: ActiveEditorContext?
     private var currentEditHistoryDraft: CurrentEditHistoryDraft?
     private let windowDetector = WindowDetector()
+    private var selectionDetectionMode: SelectionDetectionMode =
+        AppPermissions.accessibilityGranted ? .element : .window
     private let windowSnapshotLoader: WindowSnapshotLoader
     private let windowImageLoader: WindowImageLoader
     private let snapshotProvider: ScreenSnapshotProviding
@@ -723,6 +725,7 @@ class OverlayWindowController {
             selectionView.mayActivateAppForCursor = !pendingFocusSensitiveForegroundClaim
             selectionView.delegate = self
             selectionView.windowDetector = windowDetector
+            selectionView.detectionMode = selectionDetectionMode
             selectionView.aspectRatio = usesAspectRatioSelection ? Self.persistedSelectionAspectRatio : nil
             selectionView.onFirstDrawCompleted = { [weak self] in
                 self?.recordFirstDraw(generation: generation)
@@ -793,6 +796,9 @@ class OverlayWindowController {
             if self?.editController?.isTextEditing == true {
                 return event
             }
+            if self?.toggleSelectionDetectionModeFromKeyboard(for: event) == true {
+                return nil
+            }
             if self?.toggleMagnifierLensPanelFormatFromKeyboard(for: event) == true {
                 return nil
             }
@@ -859,6 +865,9 @@ class OverlayWindowController {
             if self?.editController?.isTextEditing == true {
                 return
             }
+            if self?.toggleSelectionDetectionModeFromKeyboard(for: event) == true {
+                return
+            }
             if event.keyCode == 53 {
                 guard self?.colorSamplerActiveProvider() != true else { return }
                 if self?.editController?.cancelCrop() == true { return }
@@ -883,6 +892,7 @@ class OverlayWindowController {
             if self?.editController?.isTextEditing == true {
                 return event
             }
+            if self?.confirmHoveredSelectionFromRightClick() == true { return nil }
             if self?.editController?.cancelCrop() == true { return nil }
             self?.cancel()
             return nil
@@ -891,6 +901,7 @@ class OverlayWindowController {
             if self?.editController?.isTextEditing == true {
                 return
             }
+            if self?.confirmHoveredSelectionFromRightClick() == true { return }
             if self?.editController?.cancelCrop() == true { return }
             self?.cancel()
         }
@@ -1110,6 +1121,61 @@ class OverlayWindowController {
             magnifierLensPanel?.refreshDisplay()
         }
         return true
+    }
+
+    private func toggleSelectionDetectionModeFromKeyboard(for event: NSEvent) -> Bool {
+        guard event.type == .keyDown, event.keyCode == 48, // Tab
+              editController == nil,
+              pendingSelection == nil,
+              pendingWindowCapture == nil,
+              !sessionEnded,
+              !windows.isEmpty,
+              presetImage == nil,
+              suspendedDraft == nil else { return false }
+        let modifierMask: NSEvent.ModifierFlags = [.command, .option, .control]
+        guard event.modifierFlags.intersection(modifierMask).isEmpty else { return false }
+        if event.isARepeat { return true }
+
+        let nextMode = AppPermissions.accessibilityGranted
+            ? selectionDetectionMode.toggled
+            : .window
+        selectionDetectionMode = nextMode
+        for selectionView in activeSelectionViews {
+            selectionView.detectionMode = nextMode
+        }
+
+        let message = nextMode == .element
+            ? L10n.selectionDetectionModeElements
+            : L10n.selectionDetectionModeWindows
+        if let screen = screenForMouseLocation() ?? activeScreen ?? NSScreen.main {
+            let anchor = NSPoint(
+                x: screen.visibleFrame.midX,
+                y: screen.visibleFrame.maxY - 12
+            )
+            ToastWindow.show(
+                message: message,
+                on: screen,
+                topAnchor: anchor,
+                duration: 1.1
+            )
+        }
+        return true
+    }
+
+    private func confirmHoveredSelectionFromRightClick() -> Bool {
+        guard editController == nil,
+              pendingSelection == nil,
+              pendingWindowCapture == nil,
+              !sessionEnded,
+              presetImage == nil,
+              suspendedDraft == nil else { return false }
+        let location = NSEvent.mouseLocation
+        guard let selectionView = activeSelectionViews.first(where: { view in
+            guard let frame = view.window?.frame else { return false }
+            return location.x >= frame.minX && location.x <= frame.maxX
+                && location.y >= frame.minY && location.y <= frame.maxY
+        }) else { return false }
+        return selectionView.confirmHoveredTargetIfAvailable()
     }
 
     private func applySelectionAspectRatio(_ aspectRatio: CGFloat?) {

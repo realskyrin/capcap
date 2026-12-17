@@ -208,6 +208,8 @@
 "dragToRecord" = "ウィンドウをクリックまたはドラッグして録画";
 "dragToRecordAspectFree" = "ウィンドウをクリックまたはドラッグして録画 · ドラッグ自由比率（R）";
 "dragToRecordAspect" = "ウィンドウをクリックまたはドラッグして録画 · ドラッグ %@（R）";
+"selectionDetectionModeElements" = "UI 要素を検出 · Tab: ウィンドウ";
+"selectionDetectionModeWindows" = "ウィンドウを検出 · Tab: UI 要素";
 
 /* Toast */
 "copiedToClipboard" = "クリップボードにコピーしました";

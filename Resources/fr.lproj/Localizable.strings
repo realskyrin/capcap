@@ -208,6 +208,8 @@
 "dragToRecord" = "Cliquez sur une fenêtre ou faites glisser pour enregistrer";
 "dragToRecordAspectFree" = "Cliquez sur une fenêtre ou faites glisser pour enregistrer · Sélection libre (R)";
 "dragToRecordAspect" = "Cliquez sur une fenêtre ou faites glisser pour enregistrer · Sélection %@ (R)";
+"selectionDetectionModeElements" = "Détecter les éléments d’interface · Tab : fenêtres";
+"selectionDetectionModeWindows" = "Détecter les fenêtres · Tab : éléments d’interface";
 
 /* Toast */
 "copiedToClipboard" = "Copié dans le presse-papiers";
