@@ -201,13 +201,13 @@
 "dragToQuickPin" = "Click a window or drag to pin the selection";
 "dragToScreenshot" = "Click window or drag to screenshot";
 "dragToScreenshotAspectFree" = "Click window or drag to screenshot · Drag selection free ratio (R)";
-"dragToScreenshotAspect" = "Click window or drag to screenshot · Drag selection %@ (R)";
+"dragToScreenshotAspect" = "Click window or drag to screenshot · Ratio locked to %@ · Press R until Free";
 "dragToTextRecognition" = "Click window or select area to recognize text";
 "dragToCopyImageText" = "Click window or select area to copy text";
 "dragToScreenshotTranslation" = "Click window or select area to translate content";
 "dragToRecord" = "Click window or drag to record";
 "dragToRecordAspectFree" = "Click window or drag to record · Drag selection free ratio (R)";
-"dragToRecordAspect" = "Click window or drag to record · Drag selection %@ (R)";
+"dragToRecordAspect" = "Click window or drag to record · Ratio locked to %@ · Press R until Free";
 
 /* Toast */
 "copiedToClipboard" = "Copied to clipboard";
@@ -707,6 +707,8 @@
 "magnifierLensPanelFormatHint" = "Color format(F)";
 "magnifierLensPanelAspectFree" = "Free";
 "magnifierLensPanelAspectHint" = "Capture ratio(R)";
+"magnifierLensPanelAspectLocked" = "Ratio locked";
+"magnifierLensPanelAspectRecovery" = "Press R until Free";
 /* File upload */
 "fileUploadShortcutHeader" = "Upload Files";
 "finderUploadShortcutDefaultDisplay" = "Not set";

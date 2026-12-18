@@ -201,13 +201,13 @@
 "dragToQuickPin" = "Нажмите на окно или выделите область, чтобы сразу закрепить";
 "dragToScreenshot" = "Нажмите на окно или перетащите для снимка";
 "dragToScreenshotAspectFree" = "Нажмите на окно или перетащите для снимка · Свободное выделение (R)";
-"dragToScreenshotAspect" = "Нажмите на окно или перетащите для снимка · Выделение %@ (R)";
+"dragToScreenshotAspect" = "Нажмите на окно или перетащите для снимка · Заблокировано %@ · R до Свободно";
 "dragToTextRecognition" = "Нажмите на окно или выделите область для распознавания текста";
 "dragToCopyImageText" = "Нажмите на окно или выделите область, чтобы скопировать текст";
 "dragToScreenshotTranslation" = "Нажмите на окно или выделите область для перевода содержимого";
 "dragToRecord" = "Нажмите на окно или перетащите для записи";
 "dragToRecordAspectFree" = "Нажмите на окно или перетащите для записи · Свободное выделение (R)";
-"dragToRecordAspect" = "Нажмите на окно или перетащите для записи · Выделение %@ (R)";
+"dragToRecordAspect" = "Нажмите на окно или перетащите для записи · Зафиксировано %@ · R до Свободно";
 
 /* Toast */
 "copiedToClipboard" = "Скопировано в буфер обмена";
@@ -707,6 +707,8 @@
 "magnifierLensPanelFormatHint" = "Формат(F)";
 "magnifierLensPanelAspectFree" = "Свободно";
 "magnifierLensPanelAspectHint" = "Пропорц.(R)";
+"magnifierLensPanelAspectLocked" = "Зафиксировано";
+"magnifierLensPanelAspectRecovery" = "Жмите R до Свободно";
 /* Загрузка файлов */
 "fileUploadShortcutHeader" = "Загрузить файлы";
 "finderUploadShortcutDefaultDisplay" = "Не задано";

@@ -201,13 +201,13 @@
 "dragToQuickPin" = "点击窗口或框选区域并直接钉图";
 "dragToScreenshot" = "点击窗口或拖动以截图";
 "dragToScreenshotAspectFree" = "点击窗口或拖动以截图 · 框选自由比例（R）";
-"dragToScreenshotAspect" = "点击窗口或拖动以截图 · 框选 %@（R）";
+"dragToScreenshotAspect" = "点击窗口或拖动以截图 · 比例已锁定为 %@ · 按 R 直到自由";
 "dragToTextRecognition" = "点击窗口或框选区域识别文字";
 "dragToCopyImageText" = "点击窗口或框选区域复制文字";
 "dragToScreenshotTranslation" = "点击窗口或框选区域翻译内容";
 "dragToRecord" = "点击窗口或拖动以录制";
 "dragToRecordAspectFree" = "点击窗口或拖动以录制 · 框选自由比例（R）";
-"dragToRecordAspect" = "点击窗口或拖动以录制 · 框选 %@（R）";
+"dragToRecordAspect" = "点击窗口或拖动以录制 · 比例已锁定为 %@ · 按 R 直到自由";
 
 /* Toast */
 "copiedToClipboard" = "已添加到剪贴板";
@@ -707,6 +707,8 @@
 "magnifierLensPanelFormatHint" = "色值格式(F)";
 "magnifierLensPanelAspectFree" = "自由";
 "magnifierLensPanelAspectHint" = "截图比例(R)";
+"magnifierLensPanelAspectLocked" = "比例已锁定";
+"magnifierLensPanelAspectRecovery" = "按 R 直到自由";
 /* 文件上传 */
 "fileUploadShortcutHeader" = "上传文件";
 "finderUploadShortcutDefaultDisplay" = "未设置";
