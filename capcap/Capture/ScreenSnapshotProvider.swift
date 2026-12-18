@@ -21,6 +21,37 @@ struct ScreenSnapshotTarget: Sendable {
     }
 }
 
+enum CaptureScreenGeometry {
+    static func screen(at point: CGPoint) -> NSScreen? {
+        let screens = NSScreen.screens
+        guard let index = screenIndex(at: point, frames: screens.map(\.frame)) else { return nil }
+        return screens[index]
+    }
+
+    static func screenIndex(at point: CGPoint, frames: [CGRect]) -> Int? {
+        // CG 坐标左、上边界归本屏。AppKit 的 y 轴向上，所以接缝上的点归右屏或下屏。
+        var bottomEdge: Int?
+        var rightEdge: Int?
+        var corner: Int?
+        for (index, frame) in frames.enumerated() {
+            guard !frame.isEmpty, point.x >= frame.minX, point.x <= frame.maxX,
+                  point.y >= frame.minY, point.y <= frame.maxY else { continue }
+            if point.x < frame.maxX && point.y > frame.minY { return index }
+            // 若接缝恰好落在桌面外缘，优先只需钳制一个坐标的屏幕，避免取到邻屏的角点。
+            if point.x < frame.maxX { bottomEdge = index }
+            else if point.y > frame.minY { rightEdge = index }
+            else { corner = index }
+        }
+        return bottomEdge ?? rightEdge ?? corner
+    }
+
+    static func cgPoint(for point: CGPoint, in frame: CGRect, primaryHeight: CGFloat) -> CGPoint {
+        // 只把恰好落在外边缘的点移入半开区间，避免舍掉最右一列或最下一行。
+        CGPoint(x: min(point.x, frame.maxX.nextDown),
+                y: min(primaryHeight - point.y, (primaryHeight - frame.minY).nextDown))
+    }
+}
+
 enum ScreenSnapshotEvent: @unchecked Sendable {
     case image(displayID: CGDirectDisplayID, image: CGImage)
     case failure(displayID: CGDirectDisplayID, error: Error)

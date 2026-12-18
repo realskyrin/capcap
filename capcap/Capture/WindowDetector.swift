@@ -49,6 +49,7 @@ final class WindowDetector {
     private var windows: [DetectedWindow] = []
     // 尚未识别的外框只参与遮挡判断，不能作为可点击或导出的窗口。
     private var pendingWindowIDs = Set<CGWindowID>()
+    private var displayBounds: [CGRect] = []
     var isPreparingInitialSnapshot = false
     private(set) var unrefinedWindowIDs = Set<CGWindowID>()
     var refinedWindows: [DetectedWindow] {
@@ -174,12 +175,25 @@ final class WindowDetector {
             return entries.flatMap { byID[$0.id] ?? [] }
         }
 
+        /// 多屏时各屏的普通文档都要能独立返回。按原始顺序合并，排除上一轮已读取的菜单宿主。
+        func progressiveInventory(first: Self, deferred: Self?) -> Self {
+            guard displays.count > 1, let deferred else { return first }
+            let ids = Set((first.entries + deferred.entries).map(\.id))
+            return Self(entries: entries.filter { ids.contains($0.id) }, displays: displays, pointer: pointer)
+        }
+
         /// 先处理指针处从前到后的窗口。按进程分组，避免把弹窗、透明外壳和宿主拆开。
         func prioritizedProcesses() -> [Self] {
             let groups = Dictionary(grouping: entries, by: \.pid)
             var seen = Set<pid_t>()
             let underPointer = entries.filter { $0.frame.insetBy(dx: -1, dy: -1).contains(pointer) }
-            return (underPointer + entries).compactMap { entry in
+            // 透明外壳和鼠标下的普通窗口优先，再为其他屏幕前方的窗口留出并发机会。
+            let otherFronts = displays.filter { !$0.bounds.contains(pointer) }.compactMap { display in
+                entries.first { $0.frame.intersects(display.bounds) }
+            }
+            let primary = [underPointer.first, underPointer.first { $0.layer == 0 }].compactMap { $0 }
+            let priority = otherFronts.isEmpty ? underPointer : primary + otherFronts + underPointer
+            return (priority + entries).compactMap { entry in
                 guard seen.insert(entry.pid).inserted, let group = groups[entry.pid] else { return nil }
                 return Self(entries: group, displays: displays, pointer: pointer)
             }
@@ -500,6 +514,7 @@ final class WindowDetector {
     func beginProgressiveSnapshot(in inventory: Inventory, pending: [Entry], confirmed: [DetectedWindow]) {
         isPreparingInitialSnapshot = true
         unrefinedWindowIDs.removeAll()
+        displayBounds = inventory.displays.map(\.bounds)
         pendingWindowIDs = Set(pending.map(\.id))
         windows = inventory.orderedTargets(confirmed + pending.map(\.target))
     }
@@ -533,6 +548,7 @@ final class WindowDetector {
     func clear() {
         isPreparingInitialSnapshot = false
         pendingWindowIDs.removeAll()
+        displayBounds.removeAll()
         windows.removeAll()
         unrefinedWindowIDs.removeAll()
         visualFrames.removeAll()
@@ -596,7 +612,11 @@ final class WindowDetector {
         for (index, window) in windows.enumerated() {
             if pendingWindowIDs.contains(window.windowID) {
                 // 用本次悬停或按下的位置核对遮挡。AX 边界允许有 1pt 舍入误差，高层透明壳也可能包含卡片。
-                if window.frame.insetBy(dx: -1, dy: -1).contains(cgPoint) { return nil }
+                guard window.frame.insetBy(dx: -1, dy: -1).contains(cgPoint) else { continue }
+                // 容差不能越过屏幕接缝，把相邻屏幕的第一列或第一行也挡住。
+                if let screen = displayBounds.first(where: { $0.contains(cgPoint) }),
+                   !window.frame.intersects(screen) { continue }
+                return nil
             } else if window.isSelectableCaptureTarget && window.contains(cgPoint) {
                 return visualTarget(at: cgPoint, in: index) ?? window
             }
