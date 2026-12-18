@@ -3928,7 +3928,7 @@ class EditCanvasView: NSView {
         }
         updateMarkerPreview(at: nil)
         let point = convert(event.locationInWindow, from: nil)
-        if hostSelectionView?.setResizeCursorIfNeeded(at: point, from: self) != true {
+        if hostSelectionView?.setFrameCursorIfNeeded(at: point, from: self) != true {
             // Let whatever's underneath manage its own cursor.
             NSCursor.arrow.set()
         }
@@ -4034,10 +4034,13 @@ class EditCanvasView: NSView {
 
     private func updateCursor(at point: NSPoint) {
         guard isHoverTrackingEnabled else { return }
-        // The outer screenshot frame stays resizable while an annotation tool
-        // owns canvas tracking events. Preserve its eight directional cursors
-        // before considering annotation-specific hover affordances.
-        if hostSelectionView?.setResizeCursorIfNeeded(at: point, from: self) == true {
+        // 移动或缩放选区时，避免标注的光标和预览盖住手掌或缩放箭头。
+        if hostSelectionView?.setFrameCursorIfNeeded(at: point, from: self) == true {
+            setHoveredAnnotationIndex(nil)
+            if emojiPreviewPoint != nil {
+                emojiPreviewPoint = nil
+                needsDisplay = true
+            }
             if currentMarkerPoints == nil {
                 updateMarkerPreview(at: nil)
             }
@@ -4096,7 +4099,7 @@ class EditCanvasView: NSView {
     /// Convert the global mouse location into view coords and refresh the
     /// cursor. Used after operations that change what's draggable (undo,
     /// commit, tool change) so the cursor doesn't lie until the next move.
-    private func refreshCursorAtCurrentLocation() {
+    func refreshCursorAtCurrentLocation() {
         guard isHoverTrackingEnabled else { return }
         guard let window else {
             updateMarkerPreview(at: nil)
