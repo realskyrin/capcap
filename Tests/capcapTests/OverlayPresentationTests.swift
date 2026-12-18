@@ -1343,7 +1343,7 @@ private final class DisplayInvalidationTrackingSelectionView: SelectionView {
     }
 }
 
-private final class ControlledScreenSnapshotProvider: ScreenSnapshotProviding {
+final class ControlledScreenSnapshotProvider: ScreenSnapshotProviding {
     private(set) var captureCount = 0
     private(set) var cancellationCount = 0
     private(set) var targets: [ScreenSnapshotTarget] = []

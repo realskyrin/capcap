@@ -613,13 +613,16 @@ class EditWindowController {
         hostSelectionView.addSubview(scrollView)
         resetCanvasScrollPosition()
 
-        // Sits above `scrollView` so the dashed border + handles stay
-        // visible when beautify expands the canvas frame with a gradient
-        // background. Only handle hits are claimed; everything else falls
-        // through to the canvas / SelectionView underneath.
+        // 边框和缩放点覆盖在美化背景上，普通的选区内部操作仍交给标注画布。
         let overlay = SelectionChromeOverlay(frame: hostSelectionView.bounds)
         overlay.autoresizingMask = [.width, .height]
         overlay.selectionView = hostSelectionView
+        overlay.onMoveStart = { [weak self] in self?.handleMoveSelectionStart() }
+        overlay.onMove = { [weak self] delta in self?.handleMoveSelectionDrag(delta: delta) }
+        overlay.onMoveEnd = { [weak self] in
+            self?.handleMoveSelectionEnd()
+            self?.canvasView?.refreshCursorAtCurrentLocation()
+        }
         hostSelectionView.addSubview(overlay)
         self.selectionChromeOverlay = overlay
 
@@ -1561,6 +1564,7 @@ class EditWindowController {
 
     private func updateSelectionChromePresentation() {
         let isVisible = shouldShowSelectionChrome
+        hostSelectionView?.allowsFrameMove = isVisible && overrideBaseImage == nil
         // 提示显示在按钮上方 6 点、固定高 22 点，提前留白可避免悬停时遮住尺寸
         hostSelectionView?.sizeLabelAvoidanceRects = [toolbarView, sideToolbarView,
                                                       subToolbarView, beautifySubToolbarView]
@@ -1579,31 +1583,54 @@ class EditWindowController {
 
     // MARK: - Move-selection drag handle
 
-    /// Original selection rect captured at the moment the user pressed the
-    /// move-selection drag handle. Per-frame deltas are applied against
-    /// this so the rect doesn't drift if a frame is missed.
+    /// 按钮、边框和空格拖动都从起始选区计算累计位移，避免拖动过程中累积误差。
     private var moveSelectionStartRect: NSRect?
+    private var moveSelectionDidChange = false
+
+    func handleSelectionMoveKey(_ event: NSEvent) -> Bool {
+        guard Int(event.keyCode) == kVK_Space, let hostSelectionView else { return false }
+        if event.type == .keyUp {
+            // 松开时修饰键或焦点可能已经变化，不能复用按下时的限制。
+            guard hostSelectionView.spaceMoveActive else { return false }
+            hostSelectionView.spaceMoveActive = false
+        } else {
+            guard event.type == .keyDown, hostSelectionView.allowsFrameMove,
+                  hostSelectionView.selectionInteractionEnabled,
+                  let window = hostSelectionView.window, event.window === window,
+                  !isTextEditing, !(window.firstResponder is NSText),
+                  event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
+            else { return false }
+            if event.isARepeat { return hostSelectionView.spaceMoveActive }
+            hostSelectionView.spaceMoveActive = true
+            canvasView?.discardPotentialConfirmDoubleClick()
+        }
+        canvasView?.refreshCursorAtCurrentLocation()
+        return true
+    }
 
     private func handleMoveSelectionStart() {
-        guard !isFullScreenImageEditor else { return }
+        guard shouldShowSelectionChrome, let rect = hostSelectionView?.currentSelectionRect else { return }
         canvasView?.commitActiveTextEditing()
-        moveSelectionStartRect = hostSelectionView?.currentSelectionRect ?? .zero
+        moveSelectionDidChange = false
+        moveSelectionStartRect = rect
     }
 
     private func handleMoveSelectionDrag(delta: CGSize) {
-        guard !isFullScreenImageEditor else { return }
-        guard let moveSelectionStartRect else { return }
-        hostSelectionView?.moveByExternalDrag(
+        guard shouldShowSelectionChrome, let hostSelectionView, let moveSelectionStartRect else { return }
+        if hostSelectionView.moveByExternalDrag(
             deltaFromOriginal: delta,
             originalRect: moveSelectionStartRect
-        )
+        ) {
+            moveSelectionDidChange = true
+        }
     }
 
     private func handleMoveSelectionEnd() {
-        guard !isFullScreenImageEditor else { return }
         guard moveSelectionStartRect != nil else { return }
-        hostSelectionView?.finalizeExternalDrag()
         moveSelectionStartRect = nil
+        if moveSelectionDidChange && shouldShowSelectionChrome {
+            hostSelectionView?.finalizeExternalDrag()
+        }
     }
 
     // MARK: - Image Rotation
@@ -3135,6 +3162,7 @@ class EditWindowController {
               event.modifierFlags.intersection([.command, .shift]).isEmpty,
               hostSelectionView.selectionLocked,
               hostSelectionView.selectionInteractionEnabled,
+              !hostSelectionView.spaceMoveActive,
               event.window === hostSelectionView.window
         else {
             canvasView.discardPotentialConfirmDoubleClick()
@@ -3142,7 +3170,9 @@ class EditWindowController {
         }
 
         let canvasPoint = canvasView.convert(event.locationInWindow, from: nil)
-        guard canvasView.visibleRect.contains(canvasPoint) else {
+        let hostPoint = hostSelectionView.convert(event.locationInWindow, from: nil)
+        guard canvasView.visibleRect.contains(canvasPoint),
+              hostSelectionView.frameTarget(at: hostPoint) == nil else {
             canvasView.discardPotentialConfirmDoubleClick()
             return false
         }
@@ -3159,7 +3189,6 @@ class EditWindowController {
             return false
         }
 
-        let hostPoint = hostSelectionView.convert(event.locationInWindow, from: nil)
         let hitView = hostSelectionView.hitTest(hostPoint)
         let isEditorSurface = hitView === hostSelectionView
             || hitView === canvasView
@@ -3332,6 +3361,7 @@ class EditWindowController {
         canvasView = nil
         selectionChromeOverlay?.removeFromSuperview()
         selectionChromeOverlay = nil
+        hostSelectionView?.allowsFrameMove = false
         hostSelectionView?.sizeLabelAvoidanceRects = []
         hostSelectionView?.annotationToolActive = false
         hostSelectionView?.selectionInteractionEnabled = true
@@ -3552,16 +3582,7 @@ class EditWindowController {
         let hasFixedImage = overrideBaseImage != nil
         let isBlocked = isScrollCaptureBusy || isCropping
         canvasView?.isHoverTrackingEnabled = !isBlocked
-        // Once the editor is up, the canvas owns clicks inside the selection
-        // rect for the entire session — drawing tools, adjust-mode handles,
-        // and dragging existing annotations all go through it. The legacy
-        // "click inside the selection moves the whole rect" gesture has
-        // moved to a dedicated toolbar handle so adjust-mode clicks on
-        // empty canvas don't get hijacked.
-        // When beautify is on, handle hits go through `selectionChromeOverlay`
-        // (which sits above the canvas); the SelectionView itself stays
-        // available for any clicks that fall outside the gradient frame so the
-        // user can still adjust the selection.
+        // 浮层只接管缩放点、边框和空格拖动，保留普通拖动的绘制、框选与标注调整。
         hostSelectionView?.annotationToolActive = !isBlocked
         hostSelectionView?.selectionInteractionEnabled = !(isBlocked || hasPreview)
         canvasScrollView?.isInteractionEnabled = (activeTool != .none) || hasPreview || hasFixedImage || isBeautifyActive
@@ -7186,29 +7207,46 @@ private class BeautifySwatchView: NSView {
 
 // MARK: - Selection Chrome Overlay
 
-/// Sits above the editor's `canvasScrollView` (so the dashed border + handles
-/// stay visible even when beautify expands the canvas frame with a gradient
-/// background). Empty space falls through; only handle hits are claimed, and
-/// they drive `SelectionView`'s external resize API so the rest of the editor
-/// reuses the existing resize → relayout pipeline.
+/// 只有在鼠标按下时决定本次拖动的目标，途中松开空格也不会切换到画布工具。
 final class SelectionChromeOverlay: NSView {
     weak var selectionView: SelectionView?
+    var onMoveStart: (() -> Void)?
+    var onMove: ((CGSize) -> Void)?
+    var onMoveEnd: (() -> Void)?
 
     private(set) var selectionRectInView: NSRect = .zero
     private(set) var isActiveAndVisible: Bool = false
 
     private let handleHitSize: CGFloat = 12
 
+    private var moveStart: NSPoint?
     private var dragHandle: SelectionView.HandlePosition?
     private var dragOriginalRect: NSRect = .zero
 
     override var isFlipped: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+        if let window {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(windowResignedKey(_:)), name: NSWindow.didResignKeyNotification, object: window
+            )
+        }
+    }
+
+    @objc private func windowResignedKey(_ notification: Notification) {
+        // 切到别的窗口后可能收不到空格的 keyUp。
+        selectionView?.spaceMoveActive = false
+        finishMove()
+    }
+
     func update(rect: NSRect, active: Bool) {
         let changed = (rect != selectionRectInView) || (active != isActiveAndVisible)
         selectionRectInView = rect
         isActiveAndVisible = active
+        if !active { finishMove() }
         if changed {
             needsDisplay = true
             window?.invalidateCursorRects(for: self)
@@ -7238,32 +7276,42 @@ final class SelectionChromeOverlay: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard isActiveAndVisible else { return nil }
-        // `point` is in the superview's coordinate space.
-        let local = convert(point, from: superview)
-        guard SelectionView.hitTestHandle(
-            point: local,
-            rect: selectionRectInView,
-            hitSize: handleHitSize
-        ) != nil else {
-            return nil
-        }
-        return self
+        // 浮层直接挂在 SelectionView 上，hitTest 的参数已经是选区所在的坐标系。
+        return selectionView?.frameTarget(at: point) == nil ? nil : self
     }
 
     override func mouseDown(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        guard let handle = SelectionView.hitTestHandle(
-            point: point,
-            rect: selectionRectInView,
-            hitSize: handleHitSize
-        ) else { return }
-        dragHandle = handle
-        dragOriginalRect = selectionRectInView
-        SelectionView.setCursorForHandle(handle)
+        guard let selectionView else { return }
+        let point = selectionView.convert(event.locationInWindow, from: nil)
+        switch selectionView.frameTarget(at: point) {
+        case .resize(let handle):
+            dragHandle = handle
+            dragOriginalRect = selectionRectInView
+            SelectionView.setCursorForHandle(handle)
+        case .move:
+            moveStart = event.locationInWindow
+            NSCursor.closedHand.set()
+        case nil:
+            break
+        }
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let handle = dragHandle, let selectionView else { return }
+        guard let selectionView, isActiveAndVisible else { return }
+        if let moveStart {
+            let delta = CGSize(width: event.locationInWindow.x - moveStart.x,
+                               height: event.locationInWindow.y - moveStart.y)
+            // 单击或轻微抖动不能把窗口截图转成普通区域截图。
+            if !selectionView.isDraggingFrame {
+                guard hypot(delta.width, delta.height) >= 4 else { return }
+                selectionView.isDraggingFrame = true
+                onMoveStart?()
+            }
+            onMove?(delta)
+            NSCursor.closedHand.set()
+            return
+        }
+        guard let handle = dragHandle else { return }
         SelectionView.setCursorForHandle(handle)
         let point = convert(event.locationInWindow, from: nil)
         selectionView.resizeByExternalDrag(
@@ -7275,12 +7323,25 @@ final class SelectionChromeOverlay: NSView {
 
     override func mouseUp(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        if moveStart != nil {
+            NSCursor.arrow.set()
+            finishMove()
+            updateCursor(at: point)
+            return
+        }
         defer {
             dragHandle = nil
             updateCursor(at: point)
         }
         guard dragHandle != nil, let selectionView else { return }
         selectionView.finalizeExternalResize()
+    }
+
+    private func finishMove() {
+        guard moveStart != nil else { return }
+        moveStart = nil
+        selectionView?.isDraggingFrame = false
+        onMoveEnd?()
     }
 
     override func mouseMoved(with event: NSEvent) {
@@ -7290,13 +7351,7 @@ final class SelectionChromeOverlay: NSView {
 
     private func updateCursor(at point: NSPoint) {
         guard isActiveAndVisible else { return }
-        if let handle = SelectionView.hitTestHandle(
-            point: point,
-            rect: selectionRectInView,
-            hitSize: handleHitSize
-        ) {
-            SelectionView.setCursorForHandle(handle)
-        }
+        selectionView?.setFrameCursorIfNeeded(at: point, from: self)
     }
 
     override func updateTrackingAreas() {

@@ -170,6 +170,7 @@
 "historyPanelCopyHint" = "Nhấp để sao chép";
 "historyPanelCopyDragHint" = "Nhấp để sao chép · kéo vào ứng dụng";
 "historyPanelCopyMarkdownLink" = "Sao chép liên kết MD";
+"historyPanelCopyPath" = "Sao chép đường dẫn tuyệt đối";
 "historyPanelCopyPlainLink" = "Sao chép liên kết thường";
 "historyPanelEmpty" = "Chưa có lịch sử";
 "historyPanelShortcutGuide" = "Phím tắt";
@@ -201,13 +202,13 @@
 "dragToQuickPin" = "Nhấp vào cửa sổ hoặc kéo chọn vùng để ghim ngay";
 "dragToScreenshot" = "Nhấp vào cửa sổ hoặc kéo để chụp";
 "dragToScreenshotAspectFree" = "Nhấp vào cửa sổ hoặc kéo để chụp · Tỷ lệ kéo tự do (R)";
-"dragToScreenshotAspect" = "Nhấp vào cửa sổ hoặc kéo để chụp · Kéo %@ (R)";
+"dragToScreenshotAspect" = "Nhấp vào cửa sổ hoặc kéo để chụp · Tỷ lệ đã khóa thành %@ · Nhấn R đến khi Tự do";
 "dragToTextRecognition" = "Nhấp vào cửa sổ hoặc chọn vùng để nhận dạng văn bản";
 "dragToCopyImageText" = "Nhấp vào cửa sổ hoặc chọn vùng để sao chép văn bản";
 "dragToScreenshotTranslation" = "Nhấp vào cửa sổ hoặc chọn vùng để dịch nội dung";
 "dragToRecord" = "Nhấp vào cửa sổ hoặc kéo để ghi";
 "dragToRecordAspectFree" = "Nhấp vào cửa sổ hoặc kéo để ghi · Tỷ lệ kéo tự do (R)";
-"dragToRecordAspect" = "Nhấp vào cửa sổ hoặc kéo để ghi · Kéo %@ (R)";
+"dragToRecordAspect" = "Nhấp vào cửa sổ hoặc kéo để ghi · Tỷ lệ đã khóa ở %@ · Nhấn R đến khi Tự do";
 "selectionDetectionModeElements" = "Phát hiện phần tử giao diện · Tab: cửa sổ";
 "selectionDetectionModeWindows" = "Phát hiện cửa sổ · Tab: phần tử giao diện";
 
@@ -709,6 +710,8 @@
 "magnifierLensPanelFormatHint" = "Định dạng(F)";
 "magnifierLensPanelAspectFree" = "Tự do";
 "magnifierLensPanelAspectHint" = "Tỷ lệ ảnh(R)";
+"magnifierLensPanelAspectLocked" = "Tỷ lệ đã khóa";
+"magnifierLensPanelAspectRecovery" = "Nhấn R đến khi Tự do";
 /* Tải tệp lên */
 "fileUploadShortcutHeader" = "Tải tệp lên";
 "finderUploadShortcutDefaultDisplay" = "Chưa đặt";

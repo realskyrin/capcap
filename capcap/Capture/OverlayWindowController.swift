@@ -88,8 +88,7 @@ class OverlayWindowController {
     private var activeEditorContext: ActiveEditorContext?
     private var currentEditHistoryDraft: CurrentEditHistoryDraft?
     private let windowDetector = WindowDetector()
-    private var selectionDetectionMode: SelectionDetectionMode =
-        AppPermissions.accessibilityGranted ? .element : .window
+    private var selectionDetectionMode: SelectionDetectionMode = .window
     private let windowSnapshotLoader: WindowSnapshotLoader
     private let windowImageLoader: WindowImageLoader
     private let snapshotProvider: ScreenSnapshotProviding
@@ -789,8 +788,11 @@ class OverlayWindowController {
             chipWindow?.show()
         }
 
-        escLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
+        escLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { [weak self] event in
             if self?.editController?.handleScrollCaptureKeyEvent(event) == true { return nil }
+            if event.type == .keyUp {
+                return self?.editController?.handleSelectionMoveKey(event) == true ? nil : event
+            }
             guard event.type == .keyDown else { return event }
             if self?.editController?.handleWindowCaptureWaitKeyDown(event) == true { return nil }
             if self?.editController?.isTextEditing == true {
@@ -847,6 +849,8 @@ class OverlayWindowController {
             if self?.editController?.handleEditorShortcutFromKeyboard(for: event) == true {
                 return nil
             }
+            // 已配置的编辑快捷键优先，只有未被占用的空格才临时接管拖动。
+            if self?.editController?.handleSelectionMoveKey(event) == true { return nil }
             return event
         }
         leftMouseLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
@@ -1118,7 +1122,7 @@ class OverlayWindowController {
         applySelectionAspectRatio(nextAspectRatio)
         if usesAspectRatioSelection {
             chipWindow?.updateText(Self.aspectRatioCursorChipText(for: postCaptureAction, aspectRatio: nextAspectRatio))
-            magnifierLensPanel?.refreshDisplay()
+            magnifierLensPanel?.setAspectRatio(nextAspectRatio.map(Self.aspectRatioLabel(for:)))
         }
         return true
     }
@@ -1136,9 +1140,8 @@ class OverlayWindowController {
         guard event.modifierFlags.intersection(modifierMask).isEmpty else { return false }
         if event.isARepeat { return true }
 
-        let nextMode = AppPermissions.accessibilityGranted
-            ? selectionDetectionMode.toggled
-            : .window
+        guard AppPermissions.accessibilityGranted else { return true }
+        let nextMode = selectionDetectionMode.toggled
         selectionDetectionMode = nextMode
         for selectionView in activeSelectionViews {
             selectionView.detectionMode = nextMode
@@ -1504,7 +1507,10 @@ class OverlayWindowController {
 
     private func setupMagnifierLensPanel() {
         guard magnifierLensPanel == nil else { return }
-        let lens = MagnifierLensPanelWindow()
+        let lens = MagnifierLensPanelWindow(
+            aspectRatio: Self.persistedSelectionAspectRatio.map(Self.aspectRatioLabel(for:)),
+            allowsAspectRatioSelection: usesAspectRatioSelection
+        )
         magnifierLensPanel = lens
         magnifierLensPanelFormat = .hex
         lens.show()

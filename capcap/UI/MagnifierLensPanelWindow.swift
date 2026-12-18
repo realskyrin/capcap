@@ -33,30 +33,15 @@ final class MagnifierLensPanelWindow: NSPanel {
 
     private static let edgeMargin: CGFloat = 8
 
-    /// Computes the panel size that fits the full-width square magnifier plus
-    /// 5 info rows, or 3 rows when optional hints are disabled.
-    private static func computePanelSize() -> NSSize {
-        let infoRows = 3
-            + (Defaults.magnifierLensPanelShowCopyHint ? 1 : 0)
-            + (Defaults.magnifierLensPanelShowFormatHint ? 1 : 0)
-        let infoHeight = CGFloat(infoRows) * MagnifierLensPanelLayout.infoRowHeight
-            + MagnifierLensPanelLayout.infoGroupSpacing
-            + MagnifierLensPanelLayout.infoVerticalInset * 2
-        let width = MagnifierLensPanelLayout.panelWidth
-        let height = width + infoHeight
-        return NSSize(width: ceil(width), height: ceil(height))
-    }
-
     private let lensView: MagnifierLensPanelView
     private var mouseMonitor: Any?
-    private let panelSize: NSSize
 
-    init() {
-        let size = Self.computePanelSize()
-        self.panelSize = size
-        self.lensView = MagnifierLensPanelView(frame: NSRect(origin: .zero, size: size))
+    init(aspectRatio: String?, allowsAspectRatioSelection: Bool) {
+        let view = MagnifierLensPanelView(allowsAspectRatioSelection: allowsAspectRatioSelection)
+        view.setAspectRatio(aspectRatio)
+        self.lensView = view
         super.init(
-            contentRect: NSRect(origin: .zero, size: size),
+            contentRect: NSRect(origin: .zero, size: view.panelSize),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -119,8 +104,12 @@ final class MagnifierLensPanelWindow: NSPanel {
         lensView.format = format
     }
 
-    func refreshDisplay() {
-        lensView.needsDisplay = true
+    func setAspectRatio(_ ratio: String?) {
+        lensView.setAspectRatio(ratio)
+        if frame.size != lensView.panelSize {
+            setContentSize(lensView.panelSize)
+            updatePosition()
+        }
     }
 
     /// Returns the current sample and pixel location the lens is displaying.
@@ -147,6 +136,7 @@ final class MagnifierLensPanelWindow: NSPanel {
 
     private func updatePosition() {
         let loc = NSEvent.mouseLocation
+        let panelSize = frame.size
         let offsetX = CGFloat(Defaults.magnifierLensPanelOffsetX)
         let offsetY = CGFloat(Defaults.magnifierLensPanelOffsetY)
         // Default: panel sits directly below the cursor. AppKit panel origin
@@ -276,6 +266,63 @@ enum MagnifierLensPanelSampler {
 }
 
 final class MagnifierLensPanelView: NSView {
+
+    private let aspectLabel = NSTextField(labelWithString: "")
+    private let aspectValue = NSTextField(labelWithString: "")
+    private let aspectRecovery = NSTextField(labelWithString: "")
+    private let allowsAspectRatioSelection: Bool
+
+    init(allowsAspectRatioSelection: Bool) {
+        self.allowsAspectRatioSelection = allowsAspectRatioSelection
+        super.init(frame: .zero)
+        for field in [aspectLabel, aspectValue, aspectRecovery] {
+            field.font = Self.tipFont
+            field.textColor = NSColor.labelColor.withAlphaComponent(0.7)
+            addSubview(field)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private var infoRows: Int {
+        3 + (aspectRecovery.isHidden ? 0 : 1)
+            + (Defaults.magnifierLensPanelShowCopyHint ? 1 : 0)
+            + (Defaults.magnifierLensPanelShowFormatHint ? 1 : 0)
+    }
+
+    var panelSize: NSSize {
+        let infoHeight = CGFloat(infoRows) * MagnifierLensPanelLayout.infoRowHeight
+            + MagnifierLensPanelLayout.infoGroupSpacing
+            + MagnifierLensPanelLayout.infoVerticalInset * 2
+        let width = MagnifierLensPanelLayout.panelWidth
+        return NSSize(width: width, height: width + infoHeight)
+    }
+
+    func setAspectRatio(_ ratio: String?) {
+        let locked = allowsAspectRatioSelection && ratio != nil
+        aspectLabel.stringValue = locked ? L10n.magnifierLensPanelAspectLocked : L10n.magnifierLensPanelAspectHint
+        aspectValue.stringValue = ratio ?? L10n.magnifierLensPanelAspectFree
+        aspectRecovery.stringValue = locked ? L10n.magnifierLensPanelAspectRecovery : ""
+        aspectRecovery.isHidden = !locked
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    override func layout() {
+        super.layout()
+        let height = MagnifierLensPanelLayout.infoRowHeight
+        // The ratio sits immediately below the coordinate and color rows.
+        let midY = MagnifierLensPanelLayout.infoVerticalInset + CGFloat(infoRows - 3) * height + height / 2
+        for field in [aspectLabel, aspectValue, aspectRecovery] {
+            field.sizeToFit()
+        }
+        aspectLabel.setFrameOrigin(NSPoint(x: infoLeftPadding, y: midY - aspectLabel.frame.height / 2))
+        aspectValue.setFrameOrigin(NSPoint(
+            x: bounds.width - infoRightPadding - aspectValue.frame.width,
+            y: midY - aspectValue.frame.height / 2
+        ))
+        aspectRecovery.setFrameOrigin(NSPoint(x: infoLeftPadding, y: midY - height - aspectRecovery.frame.height / 2))
+    }
 
     var format: MagnifierLensPanelWindow.Format = .hex {
         didSet { needsDisplay = true }
@@ -441,10 +488,7 @@ final class MagnifierLensPanelView: NSView {
         // We always render coords + color (rows 3 and 2 in old layout).
         // Tip rows occupy 1 and 0 conditionally.
         var rowFromBottom = 0
-        // totalRows in info area (coords + color + ratio + optional shortcut hints)
-        let totalRows = 3
-            + (Defaults.magnifierLensPanelShowCopyHint ? 1 : 0)
-            + (Defaults.magnifierLensPanelShowFormatHint ? 1 : 0)
+        let totalRows = infoRows
 
         func rowY(forIndex i: Int) -> CGFloat {
             // i is 0-based from bottom
@@ -497,13 +541,6 @@ final class MagnifierLensPanelView: NSView {
                 at: rowY(forIndex: rowIndex)
             )
         }
-
-        drawHintRow(
-            label: L10n.magnifierLensPanelAspectHint,
-            value: aspectHintValue(),
-            attrs: tipAttrs,
-            at: rowY(forIndex: totalRows - 3)
-        )
 
         // Tip rows (conditional)
         if Defaults.magnifierLensPanelShowCopyHint {
@@ -757,28 +794,5 @@ final class MagnifierLensPanelView: NSView {
 
     private func hexString(_ sample: MagnifierLensPanelWindow.Sample) -> String {
         String(format: "#%02X%02X%02X", sample.r, sample.g, sample.b)
-    }
-
-    private func aspectHintValue() -> String {
-        if Defaults.hasSelectionAspectRatio {
-            return aspectRatioLabel(for: CGFloat(Defaults.selectionAspectRatio))
-        }
-        return L10n.magnifierLensPanelAspectFree
-    }
-
-    private func aspectRatioLabel(for aspectRatio: CGFloat) -> String {
-        let presets: [(CGFloat, String)] = [
-            (1.0, "1:1"),
-            (2.35, "2.35:1"),
-            (3.0, "3:1"),
-            (3.0 / 2.0, "3:2"),
-            (4.0 / 3.0, "4:3"),
-            (9.0 / 16.0, "9:16"),
-            (16.0 / 9.0, "16:9"),
-        ]
-        if let preset = presets.first(where: { abs($0.0 - aspectRatio) < 0.000_001 }) {
-            return preset.1
-        }
-        return String(format: "%.2f:1", Double(aspectRatio))
     }
 }

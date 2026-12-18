@@ -170,6 +170,7 @@
 "historyPanelCopyHint" = "クリックでコピー";
 "historyPanelCopyDragHint" = "クリックでコピー · アプリへドラッグ";
 "historyPanelCopyMarkdownLink" = "MD リンクをコピー";
+"historyPanelCopyPath" = "絶対パスをコピー";
 "historyPanelCopyPlainLink" = "通常リンクをコピー";
 "historyPanelEmpty" = "履歴がありません";
 "historyPanelShortcutGuide" = "キーボードショートカット";
@@ -201,13 +202,13 @@
 "dragToQuickPin" = "ウィンドウをクリックするか範囲をドラッグしてすぐにピン留め";
 "dragToScreenshot" = "ウィンドウをクリックまたはドラッグして撮影";
 "dragToScreenshotAspectFree" = "ウィンドウをクリックまたはドラッグして撮影 · ドラッグ自由比率（R）";
-"dragToScreenshotAspect" = "ウィンドウをクリックまたはドラッグして撮影 · ドラッグ %@（R）";
+"dragToScreenshotAspect" = "ウィンドウをクリックまたはドラッグして撮影 · 比率を %@ に固定 · R を押して自由まで";
 "dragToTextRecognition" = "ウィンドウをクリックまたは範囲選択して文字認識";
 "dragToCopyImageText" = "ウィンドウをクリックまたは範囲選択してテキストをコピー";
 "dragToScreenshotTranslation" = "ウィンドウをクリックまたは範囲選択して内容を翻訳";
 "dragToRecord" = "ウィンドウをクリックまたはドラッグして録画";
 "dragToRecordAspectFree" = "ウィンドウをクリックまたはドラッグして録画 · ドラッグ自由比率（R）";
-"dragToRecordAspect" = "ウィンドウをクリックまたはドラッグして録画 · ドラッグ %@（R）";
+"dragToRecordAspect" = "ウィンドウをクリックまたはドラッグして録画 · 比率を %@ に固定 · 自由になるまで R を押す";
 "selectionDetectionModeElements" = "UI 要素を検出 · Tab: ウィンドウ";
 "selectionDetectionModeWindows" = "ウィンドウを検出 · Tab: UI 要素";
 
@@ -709,6 +710,8 @@
 "magnifierLensPanelFormatHint" = "カラー形式(F)";
 "magnifierLensPanelAspectFree" = "自由";
 "magnifierLensPanelAspectHint" = "撮影比率(R)";
+"magnifierLensPanelAspectLocked" = "比率を固定";
+"magnifierLensPanelAspectRecovery" = "自由になるまで R を押す";
 /* ファイルのアップロード */
 "fileUploadShortcutHeader" = "ファイルをアップロード";
 "finderUploadShortcutDefaultDisplay" = "未設定";

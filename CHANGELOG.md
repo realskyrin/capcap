@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.30] - 2026-12-18
+
+### Added
+- Hover over a screenshot, GIF, video or file in History to copy its absolute path. Multiple file paths are copied one per line.
+- Move a screenshot selection by dragging its dashed border or holding Space while dragging inside it (#276).
+
+### Changed
+- The magnifier now shows when the capture ratio is locked and how to return to free selection (#272).
+
 ## [1.7.29] - 2026-12-09
 
 Includes the changes prepared for v1.7.28, which was not published.
