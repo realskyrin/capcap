@@ -786,8 +786,11 @@ class OverlayWindowController {
             chipWindow?.show()
         }
 
-        escLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
+        escLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { [weak self] event in
             if self?.editController?.handleScrollCaptureKeyEvent(event) == true { return nil }
+            if event.type == .keyUp {
+                return self?.editController?.handleSelectionMoveKey(event) == true ? nil : event
+            }
             guard event.type == .keyDown else { return event }
             if self?.editController?.handleWindowCaptureWaitKeyDown(event) == true { return nil }
             if self?.editController?.isTextEditing == true {
@@ -841,6 +844,8 @@ class OverlayWindowController {
             if self?.editController?.handleEditorShortcutFromKeyboard(for: event) == true {
                 return nil
             }
+            // 已配置的编辑快捷键优先，只有未被占用的空格才临时接管拖动。
+            if self?.editController?.handleSelectionMoveKey(event) == true { return nil }
             return event
         }
         leftMouseLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
