@@ -170,6 +170,7 @@
 "historyPanelCopyHint" = "Nhấp để sao chép";
 "historyPanelCopyDragHint" = "Nhấp để sao chép · kéo vào ứng dụng";
 "historyPanelCopyMarkdownLink" = "Sao chép liên kết MD";
+"historyPanelCopyPath" = "Sao chép đường dẫn tuyệt đối";
 "historyPanelCopyPlainLink" = "Sao chép liên kết thường";
 "historyPanelEmpty" = "Chưa có lịch sử";
 "historyPanelShortcutGuide" = "Phím tắt";

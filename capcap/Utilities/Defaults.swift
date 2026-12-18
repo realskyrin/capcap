@@ -333,6 +333,7 @@ enum L10n {
     static var historyPanelCopyHint: String { s("historyPanelCopyHint") }
     static var historyPanelCopyDragHint: String { s("historyPanelCopyDragHint") }
     static var historyPanelCopyMarkdownLink: String { s("historyPanelCopyMarkdownLink") }
+    static var historyPanelCopyPath: String { s("historyPanelCopyPath") }
     static var historyPanelCopyPlainLink: String { s("historyPanelCopyPlainLink") }
     static var historyPanelEmpty: String { s("historyPanelEmpty") }
     static var historyPanelShortcutGuide: String { s("historyPanelShortcutGuide") }

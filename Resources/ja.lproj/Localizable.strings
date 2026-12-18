@@ -170,6 +170,7 @@
 "historyPanelCopyHint" = "クリックでコピー";
 "historyPanelCopyDragHint" = "クリックでコピー · アプリへドラッグ";
 "historyPanelCopyMarkdownLink" = "MD リンクをコピー";
+"historyPanelCopyPath" = "絶対パスをコピー";
 "historyPanelCopyPlainLink" = "通常リンクをコピー";
 "historyPanelEmpty" = "履歴がありません";
 "historyPanelShortcutGuide" = "キーボードショートカット";

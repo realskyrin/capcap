@@ -170,6 +170,7 @@
 "historyPanelCopyHint" = "點選複製";
 "historyPanelCopyDragHint" = "點選複製 · 拖曳到應用";
 "historyPanelCopyMarkdownLink" = "複製 MD 連結";
+"historyPanelCopyPath" = "複製絕對路徑";
 "historyPanelCopyPlainLink" = "複製純網址";
 "historyPanelEmpty" = "尚無歷史";
 "historyPanelShortcutGuide" = "快速鍵說明";

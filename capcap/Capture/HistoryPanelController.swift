@@ -3988,77 +3988,53 @@ private final class HistoryPanelFilterButton: NSControl {
     }
 }
 
-private final class HistoryCloudActionBarView: NSView {
+private final class HistoryItemActionBarView: NSView {
     enum ActionKind {
         case markdown
         case plainLink
+        case path
+    }
 
-        var asMarkdown: Bool {
-            switch self {
-            case .markdown: return true
-            case .plainLink: return false
-            }
+    private let markdownButton = HistoryItemActionButton(text: "MD", tooltip: L10n.historyPanelCopyMarkdownLink)
+    private let plainLinkButton = HistoryItemActionButton(symbolName: "link", tooltip: L10n.historyPanelCopyPlainLink)
+    private let pathButton = HistoryItemActionButton(symbolName: "doc.on.doc", tooltip: L10n.historyPanelCopyPath)
+    private var actions: [(ActionKind, HistoryItemActionButton)] = []
+    var hasActions: Bool { !actions.isEmpty }
+
+    func configure(for entry: HistoryEntry) {
+        actions.removeAll()
+        if entry.cloudURL != nil {
+            actions = [(.markdown, markdownButton), (.plainLink, plainLinkButton)]
         }
-    }
-
-    private static let buttonSize = NSSize(width: 24, height: 22)
-    private static let spacing: CGFloat = 4
-    private let markdownButton = HistoryCloudActionButton(text: "MD", tooltip: L10n.historyPanelCopyMarkdownLink)
-    private let plainLinkButton = HistoryCloudActionButton(symbolName: "link", tooltip: L10n.historyPanelCopyPlainLink)
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.backgroundColor = NSColor.clear.cgColor
-
-        addSubview(markdownButton)
-
-        addSubview(plainLinkButton)
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
+        switch entry.kind {
+        case .image, .video, .files:
+            actions.append((.path, pathButton))
+        case .text, .color:
+            break
+        }
+        subviews = actions.map { $0.1 }
+        var x: CGFloat = 0
+        for (_, button) in actions {
+            button.frame = NSRect(origin: NSPoint(x: x, y: 0), size: button.intrinsicContentSize)
+            x = button.frame.maxX + 4
+        }
+        invalidateIntrinsicContentSize()
     }
 
     override var intrinsicContentSize: NSSize {
-        let width = Self.buttonSize.width
-            + Self.spacing
-            + Self.buttonSize.width
-        return NSSize(width: width, height: Self.buttonSize.height)
-    }
-
-    override func layout() {
-        super.layout()
-        markdownButton.frame = Self.buttonFrame(for: .markdown, in: bounds)
-        plainLinkButton.frame = Self.buttonFrame(for: .plainLink, in: bounds)
+        guard let frame = actions.last?.1.frame else { return .zero }
+        return NSSize(width: frame.maxX, height: frame.height)
     }
 
     func actionKind(at point: NSPoint) -> ActionKind? {
         guard !isHidden, alphaValue > 0, bounds.contains(point) else { return nil }
-        if Self.buttonFrame(for: .markdown, in: bounds).contains(point) {
-            return .markdown
-        }
-        if Self.buttonFrame(for: .plainLink, in: bounds).contains(point) {
-            return .plainLink
-        }
-        return nil
+        return actions.first { $0.1.frame.contains(point) }?.0
     }
 
     func setPressedActionKind(_ actionKind: ActionKind?) {
-        markdownButton.isPressed = actionKind == .markdown
-        plainLinkButton.isPressed = actionKind == .plainLink
-    }
-
-    private static func buttonFrame(for actionKind: ActionKind, in bounds: NSRect) -> NSRect {
-        let y = bounds.midY - buttonSize.height / 2
-        let x: CGFloat
-        switch actionKind {
-        case .markdown:
-            x = 0
-        case .plainLink:
-            x = buttonSize.width + spacing
+        for (kind, button) in actions {
+            button.isPressed = kind == actionKind
         }
-        return NSRect(x: x, y: y, width: buttonSize.width, height: buttonSize.height)
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -4066,7 +4042,7 @@ private final class HistoryCloudActionBarView: NSView {
     }
 }
 
-private final class HistoryCloudActionButton: NSControl {
+private final class HistoryItemActionButton: NSControl {
     private let label = HistoryPanelCenteredTextView()
     private let iconView = NSImageView()
     private var trackingArea: NSTrackingArea?
@@ -4249,7 +4225,7 @@ private final class HistoryPanelTileView: NSView, NSDraggingSource {
     private let overlayLabel = HistoryPanelCenteredTextView()
     private let cloudBadgeView = HistoryCloudBadgeView()
     private let favoriteButton = HistoryFavoriteButton()
-    private let cloudActionBarView = HistoryCloudActionBarView()
+    private let itemActionBarView = HistoryItemActionBarView()
     private let badgeView = HistoryMediaBadgeView()
     private let selectionBadgeView = HistorySelectionBadgeView()
     private let metaLabel = HistoryPanelCenteredTextView()
@@ -4257,7 +4233,7 @@ private final class HistoryPanelTileView: NSView, NSDraggingSource {
     private var previewRequest: HistoryImagePreviewRequest?
     private var mouseDownPoint: NSPoint?
     private var mouseDownHitSelectionBadge = false
-    private var mouseDownCloudActionKind: HistoryCloudActionBarView.ActionKind?
+    private var mouseDownItemActionKind: HistoryItemActionBarView.ActionKind?
     private var isHovered = false
     private var isSelectionModeActive = false
     private var selectionOrder: Int?
@@ -4337,9 +4313,9 @@ private final class HistoryPanelTileView: NSView, NSDraggingSource {
         favoriteButton.action = #selector(favoriteButtonClicked)
         addSubview(favoriteButton)
 
-        cloudActionBarView.isHidden = true
-        cloudActionBarView.alphaValue = 0
-        addSubview(cloudActionBarView)
+        itemActionBarView.isHidden = true
+        itemActionBarView.alphaValue = 0
+        addSubview(itemActionBarView)
 
         if let badgeKind = HistoryMediaBadgeKind(entry: entry) {
             badgeView.configure(kind: badgeKind)
@@ -4397,7 +4373,7 @@ private final class HistoryPanelTileView: NSView, NSDraggingSource {
         if !favoriteButton.isHidden, favoriteButton.frame.contains(localPoint) {
             return favoriteButton
         }
-        if cloudActionKind(at: localPoint) != nil {
+        if itemActionKind(at: localPoint) != nil {
             return self
         }
         return super.hitTest(point)
@@ -4423,11 +4399,11 @@ private final class HistoryPanelTileView: NSView, NSDraggingSource {
                 height: cloudSize.height
             )
         }
-        if entry.cloudURL != nil {
-            let actionSize = cloudActionBarView.intrinsicContentSize
-            cloudActionBarView.frame = NSRect(
-                x: cloudBadgeView.frame.maxX + 4,
-                y: cloudBadgeView.frame.minY,
+        if itemActionBarView.hasActions {
+            let actionSize = itemActionBarView.intrinsicContentSize
+            itemActionBarView.frame = NSRect(
+                x: cloudBadgeView.isHidden ? imageView.frame.minX - 5 : cloudBadgeView.frame.maxX + 4,
+                y: imageView.frame.minY - 5,
                 width: actionSize.width,
                 height: actionSize.height
             )
@@ -4506,10 +4482,10 @@ private final class HistoryPanelTileView: NSView, NSDraggingSource {
             ? NSColor.white.withAlphaComponent(0.11).cgColor
             : NSColor.white.withAlphaComponent(0.075).cgColor
         overlayLabel.alphaValue = hovered && !overlayLabel.isHidden ? 1 : 0
-        cloudActionBarView.isHidden = entry.cloudURL == nil || !hovered
-        cloudActionBarView.alphaValue = hovered ? 1 : 0
+        itemActionBarView.isHidden = !itemActionBarView.hasActions || !hovered
+        itemActionBarView.alphaValue = hovered ? 1 : 0
         if !hovered {
-            cloudActionBarView.setPressedActionKind(nil)
+            itemActionBarView.setPressedActionKind(nil)
         }
         refreshFavoriteState()
         updateSelectionBadgeVisibility()
@@ -4570,9 +4546,10 @@ private final class HistoryPanelTileView: NSView, NSDraggingSource {
         overlayLabel.alphaValue = 0
 
         cloudBadgeView.isHidden = entry.cloudURL == nil
-        cloudActionBarView.isHidden = true
-        cloudActionBarView.alphaValue = 0
-        cloudActionBarView.setPressedActionKind(nil)
+        itemActionBarView.configure(for: entry)
+        itemActionBarView.isHidden = true
+        itemActionBarView.alphaValue = 0
+        itemActionBarView.setPressedActionKind(nil)
 
         if let badgeKind = HistoryMediaBadgeKind(entry: entry) {
             badgeView.configure(kind: badgeKind)
@@ -4593,7 +4570,7 @@ private final class HistoryPanelTileView: NSView, NSDraggingSource {
 
         mouseDownPoint = nil
         mouseDownHitSelectionBadge = false
-        mouseDownCloudActionKind = nil
+        mouseDownItemActionKind = nil
         didStartDrag = false
         didDismissForCurrentDrag = false
 
@@ -4675,8 +4652,8 @@ private final class HistoryPanelTileView: NSView, NSDraggingSource {
         fileDragGeneration += 1
         mouseDownPoint = convert(event.locationInWindow, from: nil)
         mouseDownHitSelectionBadge = selectionBadgeHitTest(mouseDownPoint ?? .zero)
-        mouseDownCloudActionKind = mouseDownPoint.flatMap { cloudActionKind(at: $0) }
-        cloudActionBarView.setPressedActionKind(mouseDownCloudActionKind)
+        mouseDownItemActionKind = mouseDownPoint.flatMap { itemActionKind(at: $0) }
+        itemActionBarView.setPressedActionKind(mouseDownItemActionKind)
         didStartDrag = false
         didDismissForCurrentDrag = false
     }
@@ -4684,7 +4661,7 @@ private final class HistoryPanelTileView: NSView, NSDraggingSource {
     override func mouseDragged(with event: NSEvent) {
         guard !didStartDrag, let mouseDownPoint else { return }
         guard !mouseDownHitSelectionBadge else { return }
-        guard mouseDownCloudActionKind == nil else { return }
+        guard mouseDownItemActionKind == nil else { return }
         let point = convert(event.locationInWindow, from: nil)
         let dx = point.x - mouseDownPoint.x
         let dy = point.y - mouseDownPoint.y
@@ -4851,15 +4828,15 @@ private final class HistoryPanelTileView: NSView, NSDraggingSource {
         defer {
             didStartDrag = false
             mouseDownHitSelectionBadge = false
-            mouseDownCloudActionKind = nil
-            cloudActionBarView.setPressedActionKind(nil)
+            mouseDownItemActionKind = nil
+            itemActionBarView.setPressedActionKind(nil)
             mouseDownPoint = nil
         }
         guard !didStartDrag else { return }
         let point = convert(event.locationInWindow, from: nil)
-        if let actionKind = mouseDownCloudActionKind {
-            if cloudActionKind(at: point) == actionKind {
-                performCloudAction(actionKind)
+        if let actionKind = mouseDownItemActionKind {
+            if itemActionKind(at: point) == actionKind {
+                performItemAction(actionKind)
             }
             return
         }
@@ -4879,14 +4856,19 @@ private final class HistoryPanelTileView: NSView, NSDraggingSource {
         return selectionBadgeView.frame.insetBy(dx: -7, dy: -7).contains(point)
     }
 
-    private func cloudActionKind(at point: NSPoint) -> HistoryCloudActionBarView.ActionKind? {
-        guard entry.cloudURL != nil, !cloudActionBarView.isHidden else { return nil }
-        let actionPoint = convert(point, to: cloudActionBarView)
-        return cloudActionBarView.actionKind(at: actionPoint)
+    private func itemActionKind(at point: NSPoint) -> HistoryItemActionBarView.ActionKind? {
+        guard !itemActionBarView.isHidden else { return nil }
+        let actionPoint = convert(point, to: itemActionBarView)
+        return itemActionBarView.actionKind(at: actionPoint)
     }
 
-    private func performCloudAction(_ actionKind: HistoryCloudActionBarView.ActionKind) {
-        if HistoryPanelEntryActions.copyCloudURL(for: entry, asMarkdown: actionKind.asMarkdown) {
+    private func performItemAction(_ actionKind: HistoryItemActionBarView.ActionKind) {
+        if actionKind == .path {
+            let dismiss = onRequestDismiss
+            HistoryPanelEntryActions.copyFiles([entry], asPaths: true) { success in
+                if success { dismiss?() }
+            }
+        } else if HistoryPanelEntryActions.copyCloudURL(for: entry, asMarkdown: actionKind == .markdown) {
             onRequestDismiss?()
         }
     }
@@ -6084,7 +6066,7 @@ private final class HistoryPreviewWindowController: NSWindowController, NSWindow
 }
 
 private enum HistoryPanelEntryActions {
-    static func copyFiles(_ entries: [HistoryEntry], completion: @escaping (Bool) -> Void) {
+    static func copyFiles(_ entries: [HistoryEntry], asPaths: Bool = false, completion: @escaping (Bool) -> Void) {
         let changeCount = NSPasteboard.general.changeCount
         HistoryFileReferences.resolveTransfer(entries) { urls in
             // A later user copy always wins over an outstanding source check.
@@ -6095,6 +6077,14 @@ private enum HistoryPanelEntryActions {
             guard let urls else {
                 ToastWindow.show(message: L10n.historyPanelSourceUnavailableHint)
                 completion(false)
+                return
+            }
+            if asPaths {
+                ClipboardManager.copyHistoryTextToClipboard(urls.map { $0.path }.joined(separator: "\n"))
+                if Defaults.showCopyToast {
+                    ToastWindow.show(message: L10n.copiedToClipboard)
+                }
+                completion(true)
                 return
             }
             let success = ClipboardManager.copyHistoryFilesToClipboard(urls)

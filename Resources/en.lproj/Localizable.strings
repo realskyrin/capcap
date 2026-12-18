@@ -170,6 +170,7 @@
 "historyPanelCopyHint" = "Click to copy";
 "historyPanelCopyDragHint" = "Click to copy · drag into an app";
 "historyPanelCopyMarkdownLink" = "Copy MD link";
+"historyPanelCopyPath" = "Copy absolute path";
 "historyPanelCopyPlainLink" = "Copy plain link";
 "historyPanelEmpty" = "No history yet";
 "historyPanelShortcutGuide" = "Keyboard shortcuts";

@@ -170,6 +170,7 @@
 "historyPanelCopyHint" = "Нажмите для копирования";
 "historyPanelCopyDragHint" = "Нажмите для копирования · перетащите в приложение";
 "historyPanelCopyMarkdownLink" = "Скопировать MD-ссылку";
+"historyPanelCopyPath" = "Скопировать абсолютный путь";
 "historyPanelCopyPlainLink" = "Скопировать обычную ссылку";
 "historyPanelEmpty" = "История пуста";
 "historyPanelShortcutGuide" = "Сочетания клавиш";

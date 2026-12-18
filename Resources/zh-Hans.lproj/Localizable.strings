@@ -170,6 +170,7 @@
 "historyPanelCopyHint" = "点击复制";
 "historyPanelCopyDragHint" = "点击复制 · 拖拽到应用";
 "historyPanelCopyMarkdownLink" = "复制 MD 链接";
+"historyPanelCopyPath" = "复制绝对路径";
 "historyPanelCopyPlainLink" = "复制普通链接";
 "historyPanelEmpty" = "暂无历史";
 "historyPanelShortcutGuide" = "快捷键说明";

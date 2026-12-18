@@ -170,6 +170,7 @@
 "historyPanelCopyHint" = "Cliquez pour copier";
 "historyPanelCopyDragHint" = "Cliquez pour copier · faites glisser vers une app";
 "historyPanelCopyMarkdownLink" = "Copier le lien MD";
+"historyPanelCopyPath" = "Copier le chemin absolu";
 "historyPanelCopyPlainLink" = "Copier l'URL simple";
 "historyPanelEmpty" = "Aucun historique";
 "historyPanelShortcutGuide" = "Raccourcis clavier";

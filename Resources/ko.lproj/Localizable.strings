@@ -170,6 +170,7 @@
 "historyPanelCopyHint" = "클릭해 복사";
 "historyPanelCopyDragHint" = "클릭해 복사 · 앱으로 드래그";
 "historyPanelCopyMarkdownLink" = "MD 링크 복사";
+"historyPanelCopyPath" = "절대 경로 복사";
 "historyPanelCopyPlainLink" = "일반 링크 복사";
 "historyPanelEmpty" = "기록 없음";
 "historyPanelShortcutGuide" = "키보드 단축키";
