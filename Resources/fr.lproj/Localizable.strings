@@ -170,6 +170,7 @@
 "historyPanelCopyHint" = "Cliquez pour copier";
 "historyPanelCopyDragHint" = "Cliquez pour copier · faites glisser vers une app";
 "historyPanelCopyMarkdownLink" = "Copier le lien MD";
+"historyPanelCopyPath" = "Copier le chemin absolu";
 "historyPanelCopyPlainLink" = "Copier l'URL simple";
 "historyPanelEmpty" = "Aucun historique";
 "historyPanelShortcutGuide" = "Raccourcis clavier";
@@ -201,13 +202,13 @@
 "dragToQuickPin" = "Cliquez sur une fenêtre ou sélectionnez une zone pour l’épingler directement";
 "dragToScreenshot" = "Cliquez sur une fenêtre ou faites glisser pour capturer";
 "dragToScreenshotAspectFree" = "Cliquez sur une fenêtre ou faites glisser pour capturer · Sélection libre (R)";
-"dragToScreenshotAspect" = "Cliquez sur une fenêtre ou faites glisser pour capturer · Sélection %@ (R)";
+"dragToScreenshotAspect" = "Cliquez sur une fenêtre ou faites glisser pour capturer · Verrouillé à %@ · R jusqu’à Libre";
 "dragToTextRecognition" = "Cliquez sur une fenêtre ou sélectionnez une zone pour reconnaître le texte";
 "dragToCopyImageText" = "Cliquez sur une fenêtre ou sélectionnez une zone pour copier le texte";
 "dragToScreenshotTranslation" = "Cliquez sur une fenêtre ou sélectionnez une zone pour traduire le contenu";
 "dragToRecord" = "Cliquez sur une fenêtre ou faites glisser pour enregistrer";
 "dragToRecordAspectFree" = "Cliquez sur une fenêtre ou faites glisser pour enregistrer · Sélection libre (R)";
-"dragToRecordAspect" = "Cliquez sur une fenêtre ou faites glisser pour enregistrer · Sélection %@ (R)";
+"dragToRecordAspect" = "Cliquez sur une fenêtre ou faites glisser pour enregistrer · Verrouillé à %@ · R jusqu’à Libre";
 
 /* Toast */
 "copiedToClipboard" = "Copié dans le presse-papiers";
@@ -707,6 +708,8 @@
 "magnifierLensPanelFormatHint" = "Format(F)";
 "magnifierLensPanelAspectFree" = "Libre";
 "magnifierLensPanelAspectHint" = "Ratio(R)";
+"magnifierLensPanelAspectLocked" = "Ratio verrouillé";
+"magnifierLensPanelAspectRecovery" = "R jusqu’à Libre";
 /* Téléversement de fichiers */
 "fileUploadShortcutHeader" = "Téléverser des fichiers";
 "finderUploadShortcutDefaultDisplay" = "Non défini";

@@ -66,6 +66,23 @@ class SelectionView: NSView {
     // Whether annotation tools are active (pass mouse events through to canvas)
     var annotationToolActive = false
 
+    enum FrameTarget {
+        case resize(HandlePosition)
+        case move
+    }
+
+    // 只在屏幕截图编辑期间开放边框移动，固定图片继续使用原有裁剪交互。
+    var allowsFrameMove = false {
+        didSet {
+            if !allowsFrameMove {
+                spaceMoveActive = false
+                isDraggingFrame = false
+            }
+        }
+    }
+    var spaceMoveActive = false
+    var isDraggingFrame = false
+
     /// A foreground claim would dismiss an open menu before its snapshot lands.
     var mayActivateAppForCursor = true
 
@@ -197,18 +214,17 @@ class SelectionView: NSView {
         refreshCursorRects()
     }
 
-    /// Translate the selection rect by `delta` from the supplied
-    /// `originalRect` and notify the delegate. Used by the editor toolbar's
-    /// drag-handle button — it captures the rect at mouseDown and forwards
-    /// per-frame deltas while the user drags. Mirrors the clamping done by
-    /// the in-rect `.move` gesture so the selection stays on screen.
-    func moveByExternalDrag(deltaFromOriginal delta: CGSize, originalRect: NSRect) {
+    /// 如果贴边后没有实际位移，就保留窗口截图的圆角和阴影。
+    @discardableResult
+    func moveByExternalDrag(deltaFromOriginal delta: CGSize, originalRect: NSRect) -> Bool {
         var newRect = originalRect.offsetBy(dx: delta.width, dy: delta.height)
         newRect = clampedForMove(newRect)
+        guard newRect != selectionRect else { return false }
         selectionRect = newRect
         state = .selected
         delegate?.selectionDidChange(rect: newRect, inView: self)
         needsDisplay = true
+        return true
     }
 
     /// Mirror of `mouseUp`'s `.move` finalize: notify the delegate that the
@@ -282,22 +298,30 @@ class SelectionView: NSView {
         window?.invalidateCursorRects(for: self)
     }
 
-    /// Gives an editor subview a single source of truth for the outer
-    /// selection frame's resize handles. Editor views can receive tracking
-    /// events while the pointer is still inside the selected canvas, so they
-    /// must preserve this cursor instead of replacing it with their own.
-    @discardableResult
-    func setResizeCursorIfNeeded(at point: NSPoint, from sourceView: NSView) -> Bool {
-        guard state == .selected,
-              selectionInteractionEnabled,
-              let rect = selectionRect
-        else { return false }
-
-        let localPoint = convert(point, from: sourceView)
-        guard let handle = hitTestHandle(point: localPoint, rect: rect) else {
-            return false
+    /// 让画布、遮罩和边框用同一套命中规则，缩放点始终优先于移动手势。
+    func frameTarget(at point: NSPoint) -> FrameTarget? {
+        guard state == .selected, selectionInteractionEnabled, let rect = selectionRect else { return nil }
+        if let handle = hitTestHandle(point: point, rect: rect) {
+            return .resize(handle)
         }
-        SelectionView.setCursorForHandle(handle)
+        guard allowsFrameMove else { return nil }
+        // 虚线绘制在选区外侧 1 点，向两侧各放宽 4 点，连同虚线间隙都可拖动。
+        let onBorder = rect.insetBy(dx: -5, dy: -5).contains(point)
+            && !rect.insetBy(dx: 3, dy: 3).contains(point)
+        return onBorder || (spaceMoveActive && rect.contains(point)) ? .move : nil
+    }
+
+    @discardableResult
+    func setFrameCursorIfNeeded(at point: NSPoint, from sourceView: NSView) -> Bool {
+        if isDraggingFrame {
+            NSCursor.closedHand.set()
+            return true
+        }
+        switch frameTarget(at: convert(point, from: sourceView)) {
+        case .resize(let handle): Self.setCursorForHandle(handle)
+        case .move: NSCursor.openHand.set()
+        case nil: return false
+        }
         return true
     }
 
@@ -575,7 +599,7 @@ class SelectionView: NSView {
             return
         }
 
-        if setResizeCursorIfNeeded(at: point, from: self) {
+        if setFrameCursorIfNeeded(at: point, from: self) {
             return
         }
         if state == .idle, !selectionLocked {

@@ -170,6 +170,7 @@
 "historyPanelCopyHint" = "點選複製";
 "historyPanelCopyDragHint" = "點選複製 · 拖曳到應用";
 "historyPanelCopyMarkdownLink" = "複製 MD 連結";
+"historyPanelCopyPath" = "複製絕對路徑";
 "historyPanelCopyPlainLink" = "複製純網址";
 "historyPanelEmpty" = "尚無歷史";
 "historyPanelShortcutGuide" = "快速鍵說明";
@@ -201,13 +202,13 @@
 "dragToQuickPin" = "點選視窗或框選區域並直接釘圖";
 "dragToScreenshot" = "點選視窗或拖曳以截圖";
 "dragToScreenshotAspectFree" = "點選視窗或拖曳以截圖 · 框選自由比例（R）";
-"dragToScreenshotAspect" = "點選視窗或拖曳以截圖 · 框選 %@（R）";
+"dragToScreenshotAspect" = "點選視窗或拖曳以截圖 · 比例已鎖定為 %@ · 按 R 直到自由";
 "dragToTextRecognition" = "點選視窗或框選區域辨識文字";
 "dragToCopyImageText" = "點選視窗或框選區域複製文字";
 "dragToScreenshotTranslation" = "點選視窗或框選區域翻譯內容";
 "dragToRecord" = "點選視窗或拖曳以錄製";
 "dragToRecordAspectFree" = "點選視窗或拖曳以錄製 · 框選自由比例（R）";
-"dragToRecordAspect" = "點選視窗或拖曳以錄製 · 框選 %@（R）";
+"dragToRecordAspect" = "點選視窗或拖曳以錄製 · 比例已鎖定為 %@ · 按 R 直到自由";
 
 /* Toast */
 "copiedToClipboard" = "已複製到剪貼簿";
@@ -707,6 +708,8 @@
 "magnifierLensPanelFormatHint" = "色值格式(F)";
 "magnifierLensPanelAspectFree" = "自由";
 "magnifierLensPanelAspectHint" = "截圖比例(R)";
+"magnifierLensPanelAspectLocked" = "比例已鎖定";
+"magnifierLensPanelAspectRecovery" = "按 R 直到自由";
 /* 檔案上傳 */
 "fileUploadShortcutHeader" = "上傳檔案";
 "finderUploadShortcutDefaultDisplay" = "未設定";

@@ -224,6 +224,8 @@ enum L10n {
     static var magnifierLensPanelFormatHint: String { s("magnifierLensPanelFormatHint") }
     static var magnifierLensPanelAspectFree: String { s("magnifierLensPanelAspectFree") }
     static var magnifierLensPanelAspectHint: String { s("magnifierLensPanelAspectHint") }
+    static var magnifierLensPanelAspectLocked: String { s("magnifierLensPanelAspectLocked") }
+    static var magnifierLensPanelAspectRecovery: String { s("magnifierLensPanelAspectRecovery") }
     static func magnifierLensPanelRgbString(r: Int, g: Int, b: Int) -> String {
         String(format: s("magnifierLensPanelRgbString"), r, g, b)
     }
@@ -331,6 +333,7 @@ enum L10n {
     static var historyPanelCopyHint: String { s("historyPanelCopyHint") }
     static var historyPanelCopyDragHint: String { s("historyPanelCopyDragHint") }
     static var historyPanelCopyMarkdownLink: String { s("historyPanelCopyMarkdownLink") }
+    static var historyPanelCopyPath: String { s("historyPanelCopyPath") }
     static var historyPanelCopyPlainLink: String { s("historyPanelCopyPlainLink") }
     static var historyPanelEmpty: String { s("historyPanelEmpty") }
     static var historyPanelShortcutGuide: String { s("historyPanelShortcutGuide") }
