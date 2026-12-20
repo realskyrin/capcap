@@ -376,7 +376,7 @@ private final class TranslationProviderCard: NSView {
     }
 
     private func apiKeyLabelText() -> String {
-        kind.isDeepLX ? L10n.translationApiKeyOptional : L10n.translationApiKey
+        kind.isAPIKeyRequired ? L10n.translationApiKey : L10n.translationApiKeyOptional
     }
 
     private func endpointLabelText() -> String {

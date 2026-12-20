@@ -181,8 +181,9 @@ enum TranslationProviderKind: String, CaseIterable {
     /// but still allow an override (e.g. a proxy).
     var endpointRequired: Bool { self == .custom }
 
-    /// DeepLX can be self-hosted without an API key.
-    var isAPIKeyRequired: Bool { !isDeepLX && !isAppleTranslation }
+    /// DeepLX and custom OpenAI-compatible servers can be self-hosted
+    /// without an API key (e.g. a local model server).
+    var isAPIKeyRequired: Bool { !isDeepLX && !isAppleTranslation && self != .custom }
 }
 
 extension TranslationLanguage {
