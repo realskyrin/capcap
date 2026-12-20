@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.31] - 2026-12-20
+
+### Added
+- Add a 3:4 capture preset (a145ec1)
+
+### Changed
+- Simplify localized magnifier ratio hints (a145ec1)
+
 ## [1.7.30] - 2026-12-18
 
 ### Added
