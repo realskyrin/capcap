@@ -707,9 +707,7 @@
 "magnifierLensPanelCopyHint" = "Copy color(C)";
 "magnifierLensPanelFormatHint" = "Color format(F)";
 "magnifierLensPanelAspectFree" = "Free";
-"magnifierLensPanelAspectHint" = "Capture ratio(R)";
-"magnifierLensPanelAspectLocked" = "Ratio locked";
-"magnifierLensPanelAspectRecovery" = "Press R until Free";
+"magnifierLensPanelAspectHint" = "Switch ratio(R)";
 /* File upload */
 "fileUploadShortcutHeader" = "Upload Files";
 "finderUploadShortcutDefaultDisplay" = "Not set";

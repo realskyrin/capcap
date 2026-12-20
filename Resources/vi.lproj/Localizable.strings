@@ -707,9 +707,7 @@
 "magnifierLensPanelCopyHint" = "Sao chép màu(C)";
 "magnifierLensPanelFormatHint" = "Định dạng(F)";
 "magnifierLensPanelAspectFree" = "Tự do";
-"magnifierLensPanelAspectHint" = "Tỷ lệ ảnh(R)";
-"magnifierLensPanelAspectLocked" = "Tỷ lệ đã khóa";
-"magnifierLensPanelAspectRecovery" = "Nhấn R đến khi Tự do";
+"magnifierLensPanelAspectHint" = "Đổi tỷ lệ(R)";
 /* Tải tệp lên */
 "fileUploadShortcutHeader" = "Tải tệp lên";
 "finderUploadShortcutDefaultDisplay" = "Chưa đặt";

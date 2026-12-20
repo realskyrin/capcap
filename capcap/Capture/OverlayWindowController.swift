@@ -1074,6 +1074,7 @@ class OverlayWindowController {
             (3.0, "3:1"),
             (3.0 / 2.0, "3:2"),
             (4.0 / 3.0, "4:3"),
+            (3.0 / 4.0, "3:4"),
             (9.0 / 16.0, "9:16"),
             (16.0 / 9.0, "16:9"),
         ]
@@ -1444,8 +1445,7 @@ class OverlayWindowController {
     private func setupMagnifierLensPanel() {
         guard magnifierLensPanel == nil else { return }
         let lens = MagnifierLensPanelWindow(
-            aspectRatio: Self.persistedSelectionAspectRatio.map(Self.aspectRatioLabel(for:)),
-            allowsAspectRatioSelection: usesAspectRatioSelection
+            aspectRatio: Self.persistedSelectionAspectRatio.map(Self.aspectRatioLabel(for:))
         )
         magnifierLensPanel = lens
         magnifierLensPanelFormat = .hex

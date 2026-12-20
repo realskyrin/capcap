@@ -36,8 +36,8 @@ final class MagnifierLensPanelWindow: NSPanel {
     private let lensView: MagnifierLensPanelView
     private var mouseMonitor: Any?
 
-    init(aspectRatio: String?, allowsAspectRatioSelection: Bool) {
-        let view = MagnifierLensPanelView(allowsAspectRatioSelection: allowsAspectRatioSelection)
+    init(aspectRatio: String?) {
+        let view = MagnifierLensPanelView(frame: .zero)
         view.setAspectRatio(aspectRatio)
         self.lensView = view
         super.init(
@@ -269,13 +269,10 @@ final class MagnifierLensPanelView: NSView {
 
     private let aspectLabel = NSTextField(labelWithString: "")
     private let aspectValue = NSTextField(labelWithString: "")
-    private let aspectRecovery = NSTextField(labelWithString: "")
-    private let allowsAspectRatioSelection: Bool
 
-    init(allowsAspectRatioSelection: Bool) {
-        self.allowsAspectRatioSelection = allowsAspectRatioSelection
-        super.init(frame: .zero)
-        for field in [aspectLabel, aspectValue, aspectRecovery] {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        for field in [aspectLabel, aspectValue] {
             field.font = Self.tipFont
             field.textColor = NSColor.labelColor.withAlphaComponent(0.7)
             addSubview(field)
@@ -285,7 +282,7 @@ final class MagnifierLensPanelView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     private var infoRows: Int {
-        3 + (aspectRecovery.isHidden ? 0 : 1)
+        3
             + (Defaults.magnifierLensPanelShowCopyHint ? 1 : 0)
             + (Defaults.magnifierLensPanelShowFormatHint ? 1 : 0)
     }
@@ -294,16 +291,20 @@ final class MagnifierLensPanelView: NSView {
         let infoHeight = CGFloat(infoRows) * MagnifierLensPanelLayout.infoRowHeight
             + MagnifierLensPanelLayout.infoGroupSpacing
             + MagnifierLensPanelLayout.infoVerticalInset * 2
-        let width = MagnifierLensPanelLayout.panelWidth
+        // Reserve room for both states so longer translations fit without resizing on R.
+        let valueWidth = max(
+            (L10n.magnifierLensPanelAspectFree as NSString).size(withAttributes: [.font: Self.tipFont]).width,
+            ("2.35:1" as NSString).size(withAttributes: [.font: Self.tipFont]).width
+        )
+        let ratioWidth = infoLeftPadding + aspectLabel.intrinsicContentSize.width
+            + infoColumnGap + ceil(valueWidth) + infoRightPadding
+        let width = max(MagnifierLensPanelLayout.panelWidth, ratioWidth)
         return NSSize(width: width, height: width + infoHeight)
     }
 
     func setAspectRatio(_ ratio: String?) {
-        let locked = allowsAspectRatioSelection && ratio != nil
-        aspectLabel.stringValue = locked ? L10n.magnifierLensPanelAspectLocked : L10n.magnifierLensPanelAspectHint
+        aspectLabel.stringValue = L10n.magnifierLensPanelAspectHint
         aspectValue.stringValue = ratio ?? L10n.magnifierLensPanelAspectFree
-        aspectRecovery.stringValue = locked ? L10n.magnifierLensPanelAspectRecovery : ""
-        aspectRecovery.isHidden = !locked
         needsLayout = true
         needsDisplay = true
     }
@@ -313,15 +314,19 @@ final class MagnifierLensPanelView: NSView {
         let height = MagnifierLensPanelLayout.infoRowHeight
         // The ratio sits immediately below the coordinate and color rows.
         let midY = MagnifierLensPanelLayout.infoVerticalInset + CGFloat(infoRows - 3) * height + height / 2
-        for field in [aspectLabel, aspectValue, aspectRecovery] {
+        for field in [aspectLabel, aspectValue] {
             field.sizeToFit()
         }
-        aspectLabel.setFrameOrigin(NSPoint(x: infoLeftPadding, y: midY - aspectLabel.frame.height / 2))
+        // Offset the label cell's text inset to match the directly drawn rows.
+        let textInset: CGFloat = 2
+        aspectLabel.setFrameOrigin(NSPoint(
+            x: infoLeftPadding - textInset,
+            y: midY - aspectLabel.frame.height / 2
+        ))
         aspectValue.setFrameOrigin(NSPoint(
             x: bounds.width - infoRightPadding - aspectValue.frame.width,
             y: midY - aspectValue.frame.height / 2
         ))
-        aspectRecovery.setFrameOrigin(NSPoint(x: infoLeftPadding, y: midY - height - aspectRecovery.frame.height / 2))
     }
 
     var format: MagnifierLensPanelWindow.Format = .hex {

@@ -707,9 +707,7 @@
 "magnifierLensPanelCopyHint" = "色をコピー(C)";
 "magnifierLensPanelFormatHint" = "カラー形式(F)";
 "magnifierLensPanelAspectFree" = "自由";
-"magnifierLensPanelAspectHint" = "撮影比率(R)";
-"magnifierLensPanelAspectLocked" = "比率を固定";
-"magnifierLensPanelAspectRecovery" = "自由になるまで R を押す";
+"magnifierLensPanelAspectHint" = "比率を切り替え(R)";
 /* ファイルのアップロード */
 "fileUploadShortcutHeader" = "ファイルをアップロード";
 "finderUploadShortcutDefaultDisplay" = "未設定";

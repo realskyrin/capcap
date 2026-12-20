@@ -41,12 +41,12 @@ final class ScreenshotAspectHintTests: XCTestCase {
         func assertLocked(_ ratio: String) {
             XCTAssertTrue(lens.isVisible)
             XCTAssertEqual(visibleHints(in: view), [
-                L10n.magnifierLensPanelAspectLocked, ratio, L10n.magnifierLensPanelAspectRecovery
+                L10n.magnifierLensPanelAspectHint, ratio
             ])
         }
 
         assertLocked("3:2")
-        for ratio in ["4:3", "9:16", "16:9"] {
+        for ratio in ["4:3", "3:4", "9:16", "16:9"] {
             try pressR()
             assertLocked(ratio)
         }
@@ -56,14 +56,14 @@ final class ScreenshotAspectHintTests: XCTestCase {
         XCTAssertNil(selection.aspectRatio)
         XCTAssertTrue(lens.isVisible)
         XCTAssertEqual(visibleHints(in: view), [L10n.magnifierLensPanelAspectHint, L10n.magnifierLensPanelAspectFree])
-        XCTAssertLessThan(lens.frame.height, lockedHeight)
+        XCTAssertEqual(lens.frame.height, lockedHeight)
 
         try pressR()
         assertLocked("1:1")
         XCTAssertEqual(lens.frame.height, lockedHeight)
     }
 
-    func testLocalizedLockAndRecoveryFitMagnifierAndIncludeRecordingShortcut() throws {
+    func testLocalizedRatioHintsFitMagnifierAndIncludeRecordingShortcut() throws {
         _ = NSApplication.shared
         let defaults = UserDefaults.standard
         let previousLanguage = defaults.object(forKey: "appLanguage")
@@ -72,19 +72,13 @@ final class ScreenshotAspectHintTests: XCTestCase {
         for language in AppLanguage.allCases {
             defaults.set(language.rawValue, forKey: "appLanguage")
             let locale = language.lprojName
-            let lens = MagnifierLensPanelWindow(aspectRatio: "2.35:1", allowsAspectRatioSelection: true)
+            let lens = MagnifierLensPanelWindow(aspectRatio: "2.35:1")
             let view = try XCTUnwrap(lens.contentView)
             let hints = visibleHints(in: view)
             let free = L10n.magnifierLensPanelAspectFree
-            let recovery = L10n.magnifierLensPanelAspectRecovery
-            XCTAssertTrue(hints.contains("2.35:1"), locale)
-            XCTAssertTrue(hints.contains(recovery), locale)
-            XCTAssertTrue(recovery.contains("R"), locale)
-            XCTAssertTrue(recovery.contains(free), locale)
-            if language == .en {
-                XCTAssertTrue(hints.contains("Ratio locked"))
-                XCTAssertEqual(recovery, "Press R until Free")
-            }
+            let hint = L10n.magnifierLensPanelAspectHint
+            XCTAssertEqual(hints, [hint, "2.35:1"], locale)
+            XCTAssertTrue(hint.contains("R"), locale)
 
             let recording = L10n.dragToRecordAspect("2.35:1").components(separatedBy: " · ")
             XCTAssertEqual(recording.first, L10n.dragToRecord, locale)

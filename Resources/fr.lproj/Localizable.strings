@@ -707,9 +707,7 @@
 "magnifierLensPanelCopyHint" = "Copier couleur(C)";
 "magnifierLensPanelFormatHint" = "Format(F)";
 "magnifierLensPanelAspectFree" = "Libre";
-"magnifierLensPanelAspectHint" = "Ratio(R)";
-"magnifierLensPanelAspectLocked" = "Ratio verrouillé";
-"magnifierLensPanelAspectRecovery" = "R jusqu’à Libre";
+"magnifierLensPanelAspectHint" = "Changer de ratio(R)";
 /* Téléversement de fichiers */
 "fileUploadShortcutHeader" = "Téléverser des fichiers";
 "finderUploadShortcutDefaultDisplay" = "Non défini";

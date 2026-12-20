@@ -707,9 +707,7 @@
 "magnifierLensPanelCopyHint" = "색상 복사(C)";
 "magnifierLensPanelFormatHint" = "색상 형식(F)";
 "magnifierLensPanelAspectFree" = "자유";
-"magnifierLensPanelAspectHint" = "캡처 비율(R)";
-"magnifierLensPanelAspectLocked" = "비율 잠김";
-"magnifierLensPanelAspectRecovery" = "자유가 될 때까지 R 누르기";
+"magnifierLensPanelAspectHint" = "비율 전환(R)";
 /* 파일 업로드 */
 "fileUploadShortcutHeader" = "파일 업로드";
 "finderUploadShortcutDefaultDisplay" = "설정 안 함";

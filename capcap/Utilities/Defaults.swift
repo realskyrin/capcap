@@ -224,8 +224,6 @@ enum L10n {
     static var magnifierLensPanelFormatHint: String { s("magnifierLensPanelFormatHint") }
     static var magnifierLensPanelAspectFree: String { s("magnifierLensPanelAspectFree") }
     static var magnifierLensPanelAspectHint: String { s("magnifierLensPanelAspectHint") }
-    static var magnifierLensPanelAspectLocked: String { s("magnifierLensPanelAspectLocked") }
-    static var magnifierLensPanelAspectRecovery: String { s("magnifierLensPanelAspectRecovery") }
     static func magnifierLensPanelRgbString(r: Int, g: Int, b: Int) -> String {
         String(format: s("magnifierLensPanelRgbString"), r, g, b)
     }
@@ -992,6 +990,7 @@ struct Defaults {
         3.0,
         3.0 / 2.0,
         4.0 / 3.0,
+        3.0 / 4.0,
         9.0 / 16.0,
         16.0 / 9.0,
     ]

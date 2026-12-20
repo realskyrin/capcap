@@ -707,9 +707,7 @@
 "magnifierLensPanelCopyHint" = "Копировать цвет(C)";
 "magnifierLensPanelFormatHint" = "Формат(F)";
 "magnifierLensPanelAspectFree" = "Свободно";
-"magnifierLensPanelAspectHint" = "Пропорц.(R)";
-"magnifierLensPanelAspectLocked" = "Зафиксировано";
-"magnifierLensPanelAspectRecovery" = "Жмите R до Свободно";
+"magnifierLensPanelAspectHint" = "Сменить пропорции(R)";
 /* Загрузка файлов */
 "fileUploadShortcutHeader" = "Загрузить файлы";
 "finderUploadShortcutDefaultDisplay" = "Не задано";

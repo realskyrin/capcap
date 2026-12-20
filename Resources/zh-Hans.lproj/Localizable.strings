@@ -707,9 +707,7 @@
 "magnifierLensPanelCopyHint" = "复制颜色(C)";
 "magnifierLensPanelFormatHint" = "色值格式(F)";
 "magnifierLensPanelAspectFree" = "自由";
-"magnifierLensPanelAspectHint" = "截图比例(R)";
-"magnifierLensPanelAspectLocked" = "比例已锁定";
-"magnifierLensPanelAspectRecovery" = "按 R 直到自由";
+"magnifierLensPanelAspectHint" = "切换比例(R)";
 /* 文件上传 */
 "fileUploadShortcutHeader" = "上传文件";
 "finderUploadShortcutDefaultDisplay" = "未设置";
