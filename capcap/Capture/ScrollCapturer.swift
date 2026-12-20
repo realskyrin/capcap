@@ -48,6 +48,7 @@ final class ScrollCapturer {
     private let captureRect: CGRect
     private var matchingRect: CGRect
     private let screen: NSScreen
+    private let selectedWindow: DetectedWindow?
     private let excludedWindowNumbers: [CGWindowID]
     private let captureQueue = DispatchQueue(label: "capcap.scroll-capture", qos: .userInitiated)
     private let contentSession = ScreenCapturer.ContentSession()
@@ -62,10 +63,11 @@ final class ScrollCapturer {
     private var diagnosticFrame = 0
     private var lastCaptureStarted: TimeInterval?
 
-    init(rect: CGRect, screen: NSScreen, excludingWindowNumbers: [CGWindowID] = []) {
+    init(rect: CGRect, screen: NSScreen, selectedWindow: DetectedWindow? = nil, excludingWindowNumbers: [CGWindowID] = []) {
         captureRect = rect
         matchingRect = rect
         self.screen = screen
+        self.selectedWindow = selectedWindow
         self.excludedWindowNumbers = excludingWindowNumbers
     }
 
@@ -77,12 +79,20 @@ final class ScrollCapturer {
 
     /// 首帧也在后台抓取，避免 ScreenCaptureKit 初始化阻塞编辑器
     func start(completion: @escaping (Bool) -> Void) {
-        let windows = try? WindowDetector.snapshot(primaryScreenArea: screen.frame.width * screen.frame.height).get()
-        // 小选区之外的同一页面也可滚动，但其他窗口的输入不能改变本次方向
-        let sourceBounds = windows?.first {
-            !excludedWindowNumbers.contains($0.windowID) &&
-                $0.frame.contains(CGPoint(x: captureRect.midX, y: captureRect.midY))
-        }?.frame
+        let point = CGPoint(x: captureRect.midX, y: captureRect.midY)
+        // 此处只确定滚轮输入归属，沿用实时窗口顺序；不要在编辑器主线程重新抓取透明卡片。
+        let inventory = WindowDetector.Inventory.read(displays: ScreenSnapshotTarget.current(), pointer: point)
+        let entry = inventory?.entries.first {
+            !excludedWindowNumbers.contains($0.id) && ($0.target.isSelectableCaptureTarget || $0.id == selectedWindow?.windowID)
+                && $0.frame.contains(point)
+        }
+        let sourceBounds: CGRect?
+        if let entry, let selectedWindow, selectedWindow.windowID == entry.id,
+           entry.frame.insetBy(dx: -1, dy: -1).contains(selectedWindow.frame) {
+            sourceBounds = selectedWindow.frame
+        } else {
+            sourceBounds = entry?.frame
+        }
         let inputRect = sourceBounds ?? captureRect
         if let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID {
             matchingRect = Self.matchingRect(for: captureRect, sourceBounds: sourceBounds,

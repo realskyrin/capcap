@@ -30,6 +30,7 @@ extension SelectionViewDelegate {
 class SelectionView: NSView {
     weak var delegate: SelectionViewDelegate?
     var onFirstDrawCompleted: (() -> Void)?
+    var onFirstWindowHighlightDrawn: (() -> Void)?
     var onFirstFramePresented: (() -> Void)?
     private var firstFrameDisplayLink: CADisplayLink?
     private var didReportFirstDraw = false
@@ -137,6 +138,7 @@ class SelectionView: NSView {
         firstFrameDisplayLink?.invalidate()
         firstFrameDisplayLink = nil
         onFirstDrawCompleted = nil
+        onFirstWindowHighlightDrawn = nil
         onFirstFramePresented = nil
     }
 
@@ -144,6 +146,7 @@ class SelectionView: NSView {
 
     /// Set by OverlayWindowController so the view can detect windows under the cursor.
     var windowDetector: WindowDetector?
+    var captureDisplays = [ScreenSnapshotTarget]()
 
     /// The window rect currently highlighted under the cursor (view coordinates).
     /// This is clipped to the overlay's visible bounds so the hover cutout
@@ -154,10 +157,13 @@ class SelectionView: NSView {
     /// output keeps the real window dimensions.
     private var hoverWindowFullRect: NSRect?
     private var hoverWindowID: CGWindowID?
+    private var hoverNeedsConfirmation = false
 
     /// Pending window selection — confirmed on mouseUp if no significant drag occurs.
     private var pendingWindowRect: NSRect?
     private var pendingWindowID: CGWindowID?
+    private var deferredWindowClick: (point: NSPoint, windowID: CGWindowID?)?
+    var hasReleasedWindowClick: Bool { state == .idle && deferredWindowClick != nil }
     private let windowClickThreshold: CGFloat = 4
 
     // MARK: - Constants
@@ -175,7 +181,30 @@ class SelectionView: NSView {
 
     func refreshHoverAtCurrentMouseLocation() {
         guard state == .idle, !selectionLocked else { return }
+        if resolveDeferredWindowClick() { return }
         updateWindowHover(screenPoint: NSEvent.mouseLocation)
+    }
+
+    @discardableResult
+    func resolveDeferredWindowClick() -> Bool {
+        guard state == .idle, !selectionLocked, let click = deferredWindowClick,
+              let detector = windowDetector else { return false }
+        if let id = click.windowID, detector.unrefinedWindowIDs.contains(id) { return false }
+        // 只检查按下位置命中的窗口。鼠标之后移到另一块屏也不改变这次点选的目标。
+        updateWindowHover(screenPoint: click.point)
+        if hoverWindowID == nil, detector.isPreparingInitialSnapshot { return false }
+        if let id = hoverWindowID, hoverNeedsConfirmation {
+            deferredWindowClick = (click.point, id)
+            return false
+        }
+        deferredWindowClick = nil
+        guard let id = hoverWindowID, let rect = hoverWindowFullRect ?? hoverWindowRect else { return false }
+        completeWindowClick(rect: rect, windowID: id)
+        return true
+    }
+
+    func cancelDeferredWindowClick() {
+        deferredWindowClick = nil
     }
 
     func updateSelectionRect(_ rect: NSRect) {
@@ -300,6 +329,7 @@ class SelectionView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        deferredWindowClick = nil
         updateCursor(at: point)
         if shouldConfirmFromSelectionDoubleClick(event: event, point: point) {
             dragAction = .none
@@ -319,18 +349,27 @@ class SelectionView: NSView {
 
         // On a highlighted window: defer confirmation until mouseUp.
         // If the user drags past the threshold, fall through to free-form drawing.
-        if state == .idle, let hoverRect = hoverWindowRect {
-            pendingWindowRect = hoverWindowFullRect ?? hoverRect
+        // 移动事件可能合并或尚未投递，点击必须用按下这一刻的位置重新命中。
+        if state == .idle, !selectionLocked { updateWindowHover(with: event) }
+        let awaitingWindows = hoverWindowRect == nil && windowDetector?.isPreparingInitialSnapshot == true
+        if state == .idle, hoverWindowRect != nil || awaitingWindows {
+            pendingWindowRect = hoverWindowFullRect ?? hoverWindowRect
             pendingWindowID = hoverWindowID
+            let unresolvedHost = hoverNeedsConfirmation
             hoverWindowRect = nil
             hoverWindowFullRect = nil
             hoverWindowID = nil
+            hoverNeedsConfirmation = false
             selectionOrigin = point
             dragStart = point
             selectionRect = NSRect(origin: point, size: .zero)
             state = .drawing
             dragAction = .drawNew
             delegate?.selectionDidStart(reason: .newSelection)
+            if awaitingWindows || unresolvedHost, let screenPoint = window?.convertPoint(toScreen: event.locationInWindow) {
+                // 首帧可以早于窗口边界。暂存按下位置，超过拖动阈值就转为手动框选。
+                deferredWindowClick = (screenPoint, pendingWindowID)
+            }
             needsDisplay = true
             return
         }
@@ -401,7 +440,7 @@ class SelectionView: NSView {
         case .drawNew:
             NSCursor.crosshair.set()
             // If still within click threshold, keep the pending window rect alive
-            if pendingWindowRect != nil {
+            if pendingWindowRect != nil || deferredWindowClick != nil {
                 let dx = abs(point.x - dragStart.x)
                 let dy = abs(point.y - dragStart.y)
                 if dx < windowClickThreshold && dy < windowClickThreshold {
@@ -410,6 +449,7 @@ class SelectionView: NSView {
                 // Drag exceeded threshold → discard window snap, proceed with free draw
                 pendingWindowRect = nil
                 pendingWindowID = nil
+                deferredWindowClick = nil
             }
             selectionRect = SelectionView.dragRect(
                 from: selectionOrigin,
@@ -478,14 +518,20 @@ class SelectionView: NSView {
         switch dragAction {
         case .drawNew:
             // Click without drag → confirm the pending window selection
+            if deferredWindowClick != nil {
+                pendingWindowRect = nil
+                pendingWindowID = nil
+                selectionRect = nil
+                state = .idle
+                needsDisplay = true
+                refreshHoverAtCurrentMouseLocation()
+                return
+            }
             if let windowRect = pendingWindowRect {
                 let windowID = pendingWindowID
                 pendingWindowRect = nil
                 pendingWindowID = nil
-                selectionRect = windowRect
-                state = .selected
-                delegate?.selectionDidComplete(rect: windowRect, inView: self, isWindowSelection: true, windowID: windowID)
-                needsDisplay = true
+                completeWindowClick(rect: windowRect, windowID: windowID)
                 return
             }
             guard let rect = selectionRect, rect.width >= 5, rect.height >= 5 else {
@@ -509,6 +555,13 @@ class SelectionView: NSView {
         }
     }
 
+    private func completeWindowClick(rect: NSRect, windowID: CGWindowID?) {
+        selectionRect = rect
+        state = .selected
+        delegate?.selectionDidComplete(rect: rect, inView: self, isWindowSelection: true, windowID: windowID)
+        needsDisplay = true
+    }
+
     override func mouseMoved(with event: NSEvent) {
         guard selectionInteractionEnabled else { return }
         let point = convert(event.locationInWindow, from: nil)
@@ -530,8 +583,13 @@ class SelectionView: NSView {
         }
     }
 
+    override func mouseExited(with event: NSEvent) {
+        if state == .idle { clearHover() }
+    }
+
     override func mouseEntered(with event: NSEvent) {
         guard selectionInteractionEnabled else { return }
+        if state == .idle, !selectionLocked { updateWindowHover(with: event) }
         updateCursor(at: convert(event.locationInWindow, from: nil))
     }
 
@@ -570,16 +628,14 @@ class SelectionView: NSView {
 
     private func updateWindowHover(screenPoint: NSPoint) {
         guard let detector = windowDetector,
-              let win = self.window,
-              let screen = win.screen else {
+              let screen = window?.screen,
+              CaptureScreenGeometry.screen(at: screenPoint) == screen,
+              let primaryHeight = NSScreen.screens.first?.frame.height else {
             clearHover()
             return
         }
 
-        // Convert screen point → CG point
-        let primaryHeight = NSScreen.screens[0].frame.height
-        let cgPoint = CGPoint(x: screenPoint.x, y: primaryHeight - screenPoint.y)
-
+        let cgPoint = CaptureScreenGeometry.cgPoint(for: screenPoint, in: screen.frame, primaryHeight: primaryHeight)
         if let detected = detector.windowAt(cgPoint: cgPoint) {
             // Convert CG window frame → AppKit screen coords → view coords
             let appKitY = primaryHeight - detected.frame.origin.y - detected.frame.height
@@ -595,6 +651,7 @@ class SelectionView: NSView {
                 clearHover()
                 return
             }
+            hoverNeedsConfirmation = detector.shouldDeferClick(on: detected, at: cgPoint)
             if hoverWindowRect != clamped
                 || hoverWindowFullRect != viewRect
                 || hoverWindowID != detected.windowID {
@@ -610,6 +667,7 @@ class SelectionView: NSView {
     }
 
     private func clearHover() {
+        hoverNeedsConfirmation = false
         if hoverWindowRect != nil {
             hoverWindowRect = nil
             hoverWindowFullRect = nil
@@ -650,6 +708,9 @@ class SelectionView: NSView {
             context.stroke(hoverRect.insetBy(dx: -1.5, dy: -1.5))
             // Size label
             drawSizeLabel(context: context, rect: hoverRect)
+            // 首帧可能只有冻结桌面，单独记录真正画出吸附框的时点。
+            onFirstWindowHighlightDrawn?()
+            onFirstWindowHighlightDrawn = nil
             return
         }
 
@@ -756,7 +817,18 @@ class SelectionView: NSView {
     }
 
     func drawSizeLabel(context: CGContext, rect: NSRect, text: String? = nil) {
-        let text = text ?? "\(Int(rect.width)) x \(Int(rect.height))"
+        let logicalRect = state == .idle ? (hoverWindowFullRect ?? rect) : (selectionRect ?? rect)
+        var pixels = convertToBacking(logicalRect).integral.size
+        if let window, let primaryHeight = NSScreen.screens.first?.frame.height {
+            let screen = window.convertToScreen(convert(logicalRect, to: nil))
+            let global = CGRect(x: screen.minX, y: primaryHeight - screen.maxY, width: screen.width, height: screen.height)
+            // 跨屏时标签和冻结拼图使用同一输出像素网格，悬停时量完整弹窗而非本屏露出的部分。
+            if let display = captureDisplays.filter({ $0.bounds.intersects(global) }).max(by: { $0.scale < $1.scale }) {
+                pixels = ScreenCapturer.pixelRect(global, relativeTo: display.bounds.origin,
+                                                  scaleX: display.scale, scaleY: display.scale).size
+            }
+        }
+        let text = text ?? "\(Int(pixels.width)) x \(Int(pixels.height))"
         let attrs: [NSAttributedString.Key: Any] = [
             .foregroundColor: NSColor.white,
             .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)

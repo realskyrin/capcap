@@ -1,3 +1,4 @@
+import Accelerate
 import AppKit
 import QuartzCore
 
@@ -281,11 +282,11 @@ enum WindowEffects {
         return context.makeImage()
     }
 
-    private static func alphaMaskAnalysis(
+    static func alphaBytes(
         from source: CGImage,
         width: Int,
         height: Int
-    ) -> AlphaMaskAnalysis? {
+    ) -> [UInt8]? {
         guard width > 0, height > 0 else { return nil }
 
         let colorSpace = CGColorSpaceCreateDeviceRGB()
@@ -315,22 +316,32 @@ enum WindowEffects {
         guard drewSource else { return nil }
 
         var alpha = [UInt8](repeating: 0, count: width * height)
-        var minX = width
-        var minY = height
-        var maxX = -1
-        var maxY = -1
+        // 一次提取整张 Retina 位图的透明通道，避免在每次截图时逐像素遍历四色数据。
+        let status = rgba.withUnsafeMutableBytes { input in
+            alpha.withUnsafeMutableBytes { output in
+                var src = vImage_Buffer(data: input.baseAddress!, height: vImagePixelCount(height),
+                                        width: vImagePixelCount(width), rowBytes: bytesPerRow)
+                var dst = vImage_Buffer(data: output.baseAddress!, height: vImagePixelCount(height),
+                                        width: vImagePixelCount(width), rowBytes: width)
+                return vImageExtractChannel_ARGB8888(&src, &dst, 3, vImage_Flags(kvImageNoFlags))
+            }
+        }
+        return status == kvImageNoError ? alpha : nil
+    }
+
+    private static func alphaMaskAnalysis(
+        from source: CGImage,
+        width: Int,
+        height: Int
+    ) -> AlphaMaskAnalysis? {
+        guard let alpha = alphaBytes(from: source, width: width, height: height) else { return nil }
+        var minX = width, maxX = -1, minY = height, maxY = -1
         for y in 0..<height {
-            let rgbaRow = y * bytesPerRow
-            let alphaRow = y * width
-            for x in 0..<width {
-                let value = rgba[rgbaRow + x * bytesPerPixel + 3]
-                alpha[alphaRow + x] = value
-                if value > 3 {
-                    minX = min(minX, x)
-                    minY = min(minY, y)
-                    maxX = max(maxX, x)
-                    maxY = max(maxY, y)
-                }
+            for x in 0..<width where alpha[y * width + x] > 3 {
+                minX = min(minX, x)
+                maxX = max(maxX, x)
+                minY = min(minY, y)
+                maxY = max(maxY, y)
             }
         }
 
@@ -363,7 +374,7 @@ enum WindowEffects {
         return AlphaMaskAnalysis(mask: mask, visibleBounds: visibleBounds)
     }
 
-    private static func hasAlpha(_ image: CGImage) -> Bool {
+    static func hasAlpha(_ image: CGImage) -> Bool {
         switch image.alphaInfo {
         case .none, .noneSkipFirst, .noneSkipLast:
             return false
