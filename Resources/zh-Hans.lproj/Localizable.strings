@@ -209,6 +209,8 @@
 "dragToRecord" = "点击窗口或拖动以录制";
 "dragToRecordAspectFree" = "点击窗口或拖动以录制 · 框选自由比例（R）";
 "dragToRecordAspect" = "点击窗口或拖动以录制 · 比例已锁定为 %@ · 按 R 直到自由";
+"selectionDetectionModeElements" = "检测界面元素 · Tab 切换窗口";
+"selectionDetectionModeWindows" = "检测窗口 · Tab 切换界面元素";
 
 /* Toast */
 "copiedToClipboard" = "已添加到剪贴板";

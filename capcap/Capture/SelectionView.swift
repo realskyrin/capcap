@@ -62,6 +62,27 @@ class SelectionView: NSView {
     private var dragStart: NSPoint = .zero
     private var dragOriginalRect: NSRect = .zero
 
+    private struct HoverTarget: Equatable {
+        let highlightRect: NSRect
+        let captureRect: NSRect
+        let detectedWindow: DetectedWindow?
+        let containerWindowID: CGWindowID?
+
+        var isElement: Bool { detectedWindow == nil }
+        var isWindowSelection: Bool { detectedWindow != nil }
+        var windowID: CGWindowID? { detectedWindow?.windowID ?? containerWindowID }
+    }
+
+    private struct HoverQuery {
+        let generation: Int
+        let cgPoint: CGPoint
+        let screenFrame: NSRect
+        let windowID: CGWindowID
+        let windowFrame: CGRect
+        let ownerPID: pid_t
+        let fallback: HoverTarget?
+    }
+
     // Whether annotation tools are active (pass mouse events through to canvas)
     var annotationToolActive = false
 
@@ -89,6 +110,9 @@ class SelectionView: NSView {
     var selectionLocked = false {
         didSet {
             if selectionLocked != oldValue {
+                if selectionLocked {
+                    clearHover()
+                }
                 refreshCursorRects()
             }
         }
@@ -101,6 +125,9 @@ class SelectionView: NSView {
     var selectionInteractionEnabled = true {
         didSet {
             if selectionInteractionEnabled != oldValue {
+                if !selectionInteractionEnabled {
+                    cancelElementHoverProbe()
+                }
                 refreshCursorRects()
                 needsDisplay = true
             }
@@ -145,20 +172,33 @@ class SelectionView: NSView {
     /// Set by OverlayWindowController so the view can detect windows under the cursor.
     var windowDetector: WindowDetector?
 
-    /// The window rect currently highlighted under the cursor (view coordinates).
-    /// This is clipped to the overlay's visible bounds so the hover cutout
-    /// stays drawable even when the real window extends off screen.
-    private var hoverWindowRect: NSRect?
-    /// The full detected window rect in view coordinates. This may extend
-    /// outside `bounds`; use it for the actual clicked-window capture so the
-    /// output keeps the real window dimensions.
-    private var hoverWindowFullRect: NSRect?
-    private var hoverWindowID: CGWindowID?
+    /// Highlight and confirm the detected UI element when enabled by Tab.
+    var detectionMode: SelectionDetectionMode = .window {
+        didSet {
+            guard detectionMode != oldValue else { return }
+            cancelElementHoverProbe()
+            if state == .idle, !selectionLocked {
+                refreshHoverAtCurrentMouseLocation()
+            }
+        }
+    }
 
-    /// Pending window selection — confirmed on mouseUp if no significant drag occurs.
-    private var pendingWindowRect: NSRect?
-    private var pendingWindowID: CGWindowID?
-    private let windowClickThreshold: CGFloat = 4
+    /// The target currently highlighted under the cursor (view coordinates).
+    /// The highlight rect is clipped to the overlay bounds; the capture rect may
+    /// extend beyond them for partially visible windows.
+    private var hoverTarget: HoverTarget?
+    private var hoverProbeWorkItem: DispatchWorkItem?
+    private var hoverProbeGeneration = 0
+    private var hoverQueryInFlight = false
+    private var pendingHoverQuery: HoverQuery?
+    private let hoverQueryQueue = DispatchQueue(
+        label: "capcap.ui-element-hover",
+        qos: .userInitiated
+    )
+
+    /// Pending target selection — confirmed on mouseUp if no significant drag occurs.
+    private var pendingTarget: HoverTarget?
+    private let targetClickThreshold: CGFloat = 4
 
     // MARK: - Constants
 
@@ -175,7 +215,14 @@ class SelectionView: NSView {
 
     func refreshHoverAtCurrentMouseLocation() {
         guard state == .idle, !selectionLocked else { return }
-        updateWindowHover(screenPoint: NSEvent.mouseLocation)
+        guard let window, let screen = window.screen else {
+            clearHover()
+            return
+        }
+        let screenPoint = NSEvent.mouseLocation
+        let windowPoint = window.convertPoint(fromScreen: screenPoint)
+        let viewPoint = convert(windowPoint, from: nil)
+        updateHover(screenPoint: screenPoint, viewPoint: viewPoint, screen: screen)
     }
 
     func updateSelectionRect(_ rect: NSRect) {
@@ -317,14 +364,12 @@ class SelectionView: NSView {
             return
         }
 
-        // On a highlighted window: defer confirmation until mouseUp.
+        // On a highlighted target: defer confirmation until mouseUp.
         // If the user drags past the threshold, fall through to free-form drawing.
-        if state == .idle, let hoverRect = hoverWindowRect {
-            pendingWindowRect = hoverWindowFullRect ?? hoverRect
-            pendingWindowID = hoverWindowID
-            hoverWindowRect = nil
-            hoverWindowFullRect = nil
-            hoverWindowID = nil
+        if state == .idle, let target = hoverTarget {
+            pendingTarget = target
+            hoverTarget = nil
+            cancelElementHoverProbe()
             selectionOrigin = point
             dragStart = point
             selectionRect = NSRect(origin: point, size: .zero)
@@ -400,16 +445,15 @@ class SelectionView: NSView {
         switch dragAction {
         case .drawNew:
             NSCursor.crosshair.set()
-            // If still within click threshold, keep the pending window rect alive
-            if pendingWindowRect != nil {
+            // If still within click threshold, keep the pending target alive
+            if pendingTarget != nil {
                 let dx = abs(point.x - dragStart.x)
                 let dy = abs(point.y - dragStart.y)
-                if dx < windowClickThreshold && dy < windowClickThreshold {
+                if dx < targetClickThreshold && dy < targetClickThreshold {
                     return  // no visual update yet — wait for more movement or mouseUp
                 }
-                // Drag exceeded threshold → discard window snap, proceed with free draw
-                pendingWindowRect = nil
-                pendingWindowID = nil
+                // Drag exceeded threshold → discard target snap, proceed with free draw
+                pendingTarget = nil
             }
             selectionRect = SelectionView.dragRect(
                 from: selectionOrigin,
@@ -477,14 +521,17 @@ class SelectionView: NSView {
 
         switch dragAction {
         case .drawNew:
-            // Click without drag → confirm the pending window selection
-            if let windowRect = pendingWindowRect {
-                let windowID = pendingWindowID
-                pendingWindowRect = nil
-                pendingWindowID = nil
-                selectionRect = windowRect
+            // Click without drag → confirm the pending target selection
+            if let target = pendingTarget {
+                pendingTarget = nil
+                selectionRect = target.captureRect
                 state = .selected
-                delegate?.selectionDidComplete(rect: windowRect, inView: self, isWindowSelection: true, windowID: windowID)
+                delegate?.selectionDidComplete(
+                    rect: target.captureRect,
+                    inView: self,
+                    isWindowSelection: target.isWindowSelection,
+                    windowID: target.windowID
+                )
                 needsDisplay = true
                 return
             }
@@ -509,11 +556,32 @@ class SelectionView: NSView {
         }
     }
 
+    /// Confirm the highlighted element/window from a right-click without
+    /// requiring a left-button mouseUp.
+    @discardableResult
+    func confirmHoveredTargetIfAvailable() -> Bool {
+        guard selectionInteractionEnabled, state == .idle, !selectionLocked,
+              let target = hoverTarget else { return false }
+        hoverTarget = nil
+        cancelElementHoverProbe()
+        delegate?.selectionDidStart(reason: .newSelection)
+        selectionRect = target.captureRect
+        state = .selected
+        delegate?.selectionDidComplete(
+            rect: target.captureRect,
+            inView: self,
+            isWindowSelection: target.isWindowSelection,
+            windowID: target.windowID
+        )
+        needsDisplay = true
+        return true
+    }
+
     override func mouseMoved(with event: NSEvent) {
         guard selectionInteractionEnabled else { return }
         let point = convert(event.locationInWindow, from: nil)
 
-        // In idle state, detect windows under cursor for hover highlight
+        // In idle state, detect windows or UI elements under cursor for hover highlight
         if state == .idle && !selectionLocked {
             // capcap may lose activation over time, which causes WindowServer
             // to ignore the crosshair cursor rect registered in resetCursorRects.
@@ -522,9 +590,15 @@ class SelectionView: NSView {
                 NSApp.activate(ignoringOtherApps: true)
             }
             NSCursor.crosshair.set()
-            updateWindowHover(with: event)
+            guard let window, let screen = window.screen else {
+                clearHover()
+                return
+            }
+            let windowPoint = convert(point, to: nil)
+            let screenPoint = window.convertPoint(toScreen: windowPoint)
+            updateHover(screenPoint: screenPoint, viewPoint: point, screen: screen)
             // 放大镜随鼠标移动，同一窗口内也要重新计算尺寸提示的避让位置
-            if hoverWindowRect != nil { needsDisplay = true }
+            if hoverTarget != nil { needsDisplay = true }
         } else {
             updateCursor(at: point)
         }
@@ -533,6 +607,11 @@ class SelectionView: NSView {
     override func mouseEntered(with event: NSEvent) {
         guard selectionInteractionEnabled else { return }
         updateCursor(at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        guard state == .idle, !selectionLocked else { return }
+        clearHover()
     }
 
     private func updateCursor(at point: NSPoint) {
@@ -553,70 +632,202 @@ class SelectionView: NSView {
         }
     }
 
-    // MARK: - Window Hover
+    // MARK: - Hover Detection
 
-    private func updateWindowHover(with event: NSEvent) {
-        guard let win = self.window else {
+    private func updateHover(screenPoint: NSPoint, viewPoint: NSPoint, screen: NSScreen) {
+        guard let detector = windowDetector else {
+            clearHover()
+            return
+        }
+        guard viewPoint.x >= bounds.minX, viewPoint.x <= bounds.maxX,
+              viewPoint.y >= bounds.minY, viewPoint.y <= bounds.maxY else {
             clearHover()
             return
         }
 
-        // Convert view point → screen point
-        let viewPoint = convert(event.locationInWindow, from: nil)
-        let windowPoint = convert(viewPoint, to: nil)
-        let screenPoint = win.convertPoint(toScreen: windowPoint)
-        updateWindowHover(screenPoint: screenPoint)
-    }
-
-    private func updateWindowHover(screenPoint: NSPoint) {
-        guard let detector = windowDetector,
-              let win = self.window,
-              let screen = win.screen else {
-            clearHover()
-            return
+        let cgPoint = Self.cgPoint(fromScreenPoint: screenPoint)
+        let detectedWindow = detector.windowAt(cgPoint: cgPoint)
+        let fallback = detectedWindow.flatMap {
+            makeWindowHoverTarget($0, screen: screen)
         }
 
-        // Convert screen point → CG point
-        let primaryHeight = NSScreen.screens[0].frame.height
-        let cgPoint = CGPoint(x: screenPoint.x, y: primaryHeight - screenPoint.y)
-
-        if let detected = detector.windowAt(cgPoint: cgPoint) {
-            // Convert CG window frame → AppKit screen coords → view coords
-            let appKitY = primaryHeight - detected.frame.origin.y - detected.frame.height
-            let viewRect = NSRect(
-                x: detected.frame.origin.x - screen.frame.origin.x,
-                y: appKitY - screen.frame.origin.y,
-                width: detected.frame.width,
-                height: detected.frame.height
-            )
-            // Clamp to view bounds
-            let clamped = viewRect.intersection(bounds)
-            guard !clamped.isNull, clamped.width > 1, clamped.height > 1 else {
-                clearHover()
+        switch detectionMode {
+        case .window:
+            cancelElementHoverProbe()
+            applyHoverTarget(fallback)
+        case .element:
+            // Keep the current element highlight while moving within the same
+            // window so it does not flicker back to the window on every move.
+            if let current = hoverTarget, current.isElement,
+               let detectedWindow,
+               current.containerWindowID == detectedWindow.windowID {
+                // Keep current target until the element probe resolves.
+            } else {
+                applyHoverTarget(fallback)
+            }
+            guard let detectedWindow else {
+                cancelElementHoverProbe()
                 return
             }
-            if hoverWindowRect != clamped
-                || hoverWindowFullRect != viewRect
-                || hoverWindowID != detected.windowID {
-                hoverWindowRect = clamped
-                hoverWindowFullRect = viewRect
-                hoverWindowID = detected.windowID
-                delegate?.selectionDidHoverWindow(detected)
-                needsDisplay = true
-            }
-        } else {
-            clearHover()
+            scheduleElementHoverProbe(
+                cgPoint: cgPoint,
+                screen: screen,
+                detectedWindow: detectedWindow,
+                fallback: fallback
+            )
         }
+    }
+
+    private func makeWindowHoverTarget(
+        _ detected: DetectedWindow,
+        screen: NSScreen
+    ) -> HoverTarget? {
+        let viewRect = Self.viewRect(fromCGFrame: detected.frame, screen: screen)
+        let clamped = viewRect.intersection(bounds)
+        guard !clamped.isNull, clamped.width > 1, clamped.height > 1 else { return nil }
+        return HoverTarget(
+            highlightRect: clamped,
+            captureRect: viewRect,
+            detectedWindow: detected,
+            containerWindowID: detected.windowID
+        )
+    }
+
+    private func makeElementHoverTarget(
+        _ element: DetectedUIElement,
+        screenFrame: NSRect,
+        containerWindowID: CGWindowID
+    ) -> HoverTarget? {
+        let viewRect = Self.viewRect(fromCGFrame: element.frame, screenFrame: screenFrame)
+        let clamped = viewRect.intersection(bounds)
+        guard !clamped.isNull, clamped.width > 1, clamped.height > 1 else { return nil }
+        return HoverTarget(
+            highlightRect: clamped,
+            captureRect: clamped,
+            detectedWindow: nil,
+            containerWindowID: containerWindowID
+        )
+    }
+
+    private func applyHoverTarget(_ target: HoverTarget?) {
+        guard hoverTarget != target else { return }
+        let previousWindow = hoverTarget?.detectedWindow
+        hoverTarget = target
+        let currentWindow = target?.detectedWindow
+        if previousWindow != currentWindow {
+            delegate?.selectionDidHoverWindow(currentWindow)
+        }
+        needsDisplay = true
     }
 
     private func clearHover() {
-        if hoverWindowRect != nil {
-            hoverWindowRect = nil
-            hoverWindowFullRect = nil
-            hoverWindowID = nil
-            delegate?.selectionDidHoverWindow(nil)
-            needsDisplay = true
+        cancelElementHoverProbe()
+        applyHoverTarget(nil)
+    }
+
+    private func scheduleElementHoverProbe(
+        cgPoint: CGPoint,
+        screen: NSScreen,
+        detectedWindow: DetectedWindow,
+        fallback: HoverTarget?
+    ) {
+        hoverProbeWorkItem?.cancel()
+        pendingHoverQuery = nil
+        hoverProbeGeneration += 1
+        let generation = hoverProbeGeneration
+        let query = HoverQuery(
+            generation: generation,
+            cgPoint: cgPoint,
+            screenFrame: screen.frame,
+            windowID: detectedWindow.windowID,
+            windowFrame: detectedWindow.frame,
+            ownerPID: detectedWindow.ownerPID,
+            fallback: fallback
+        )
+
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self, self.hoverProbeGeneration == generation else { return }
+            self.hoverProbeWorkItem = nil
+            self.enqueueElementHoverQuery(query)
         }
+        hoverProbeWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04, execute: workItem)
+    }
+
+    private func enqueueElementHoverQuery(_ query: HoverQuery) {
+        guard state == .idle, !selectionLocked, detectionMode == .element else { return }
+        if hoverQueryInFlight {
+            pendingHoverQuery = query
+            return
+        }
+        startElementHoverQuery(query)
+    }
+
+    private func startElementHoverQuery(_ query: HoverQuery) {
+        hoverQueryInFlight = true
+        hoverQueryQueue.async { [weak self] in
+            let element = AccessibilityElementDetector.element(
+                at: query.cgPoint,
+                ownerPID: query.ownerPID,
+                within: query.windowFrame
+            )
+            DispatchQueue.main.async {
+                self?.finishElementHoverQuery(element, query: query)
+            }
+        }
+    }
+
+    private func finishElementHoverQuery(
+        _ element: DetectedUIElement?,
+        query: HoverQuery
+    ) {
+        hoverQueryInFlight = false
+        if let pending = pendingHoverQuery {
+            pendingHoverQuery = nil
+            if pending.generation == hoverProbeGeneration {
+                startElementHoverQuery(pending)
+            }
+        }
+        guard query.generation == hoverProbeGeneration,
+              state == .idle, !selectionLocked, detectionMode == .element,
+              window?.screen != nil else { return }
+        if let element,
+           let target = makeElementHoverTarget(
+               element,
+               screenFrame: query.screenFrame,
+               containerWindowID: query.windowID
+           ) {
+            applyHoverTarget(target)
+        } else {
+            applyHoverTarget(query.fallback)
+        }
+    }
+
+    private func cancelElementHoverProbe() {
+        hoverProbeWorkItem?.cancel()
+        hoverProbeWorkItem = nil
+        hoverProbeGeneration += 1
+        pendingHoverQuery = nil
+    }
+
+    private static func cgPoint(fromScreenPoint screenPoint: NSPoint) -> CGPoint {
+        let primaryHeight = NSScreen.screens[0].frame.height
+        return CGPoint(x: screenPoint.x, y: primaryHeight - screenPoint.y)
+    }
+
+    private static func viewRect(fromCGFrame frame: CGRect, screen: NSScreen) -> NSRect {
+        viewRect(fromCGFrame: frame, screenFrame: screen.frame)
+    }
+
+    private static func viewRect(fromCGFrame frame: CGRect, screenFrame: NSRect) -> NSRect {
+        let primaryHeight = NSScreen.screens[0].frame.height
+        let appKitY = primaryHeight - frame.origin.y - frame.height
+        return NSRect(
+            x: frame.origin.x - screenFrame.origin.x,
+            y: appKitY - screenFrame.origin.y,
+            width: frame.width,
+            height: frame.height
+        )
     }
 
     // MARK: - Drawing
@@ -636,7 +847,7 @@ class SelectionView: NSView {
         }
 
         // Hover highlight for window detection (idle state, before any click)
-        if state == .idle, let hoverRect = hoverWindowRect {
+        if state == .idle, let hoverRect = hoverTarget?.highlightRect {
             // Dark overlay with cutout (even-odd fill preserves snapshot underneath)
             let path = CGMutablePath()
             path.addRect(bounds)
