@@ -286,7 +286,7 @@ enum TranslationService {
         config: TranslationConfig
     ) throws -> URLRequest {
         let apiKey = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !apiKey.isEmpty else { throw TranslationServiceError.missingAPIKey }
+        guard !apiKey.isEmpty || !kind.isAPIKeyRequired else { throw TranslationServiceError.missingAPIKey }
         guard let url = URL(string: config.resolvedEndpoint(for: kind)),
               url.scheme != nil else {
             throw TranslationServiceError.badEndpoint
@@ -311,7 +311,9 @@ enum TranslationService {
                 "messages": [["role": "user", "content": text]],
             ]
         } else {
-            request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+            if !apiKey.isEmpty {
+                request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+            }
             var chatBody: [String: Any] = [
                 "model": model,
                 "stream": true,
