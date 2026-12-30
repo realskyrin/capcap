@@ -52,6 +52,30 @@ final class TranslationServiceTests: XCTestCase {
         XCTAssertNil(try requestBody(for: .claude)["thinking"])
     }
 
+    func testCustomProviderAcceptsKeylessLocalServer() throws {
+        XCTAssertFalse(TranslationProviderKind.custom.isAPIKeyRequired)
+        XCTAssertTrue(TranslationProviderKind.openai.isAPIKeyRequired)
+
+        let request = try TranslationService.buildRequest(
+            text: "Hello",
+            system: "Translate",
+            kind: .custom,
+            config: TranslationConfig(
+                apiKey: "",
+                model: "test-model",
+                endpoint: "http://127.0.0.1:8000/v1/chat/completions"
+            )
+        )
+        XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+
+        XCTAssertThrowsError(try TranslationService.buildRequest(
+            text: "Hello",
+            system: "Translate",
+            kind: .openai,
+            config: TranslationConfig()
+        ))
+    }
+
     func testTranslationPromptPinsQualityAndFormattingRules() {
         let prompt = TranslationService.systemPrompt(for: .chinese)
 
