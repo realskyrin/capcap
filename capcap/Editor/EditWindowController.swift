@@ -119,7 +119,9 @@ enum EditorToolbarPlacement {
         let maximumY = bounds.maxY - max(0, topSafeInset) - height - margin
         var y = referenceRect.minY - height - margin
         if y < minimumY {
-            y = min(referenceRect.maxY + margin, maximumY)
+            y = referenceRect.maxY + margin
+            // 上下都放不下时移到选区内侧，避免压住顶部边缘的控制点
+            if y > maximumY { y = referenceRect.maxY - height - margin }
         }
         y = max(minimumY, min(maximumY, y))
 

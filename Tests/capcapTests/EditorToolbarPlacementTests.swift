@@ -277,6 +277,24 @@ final class EditorToolbarPlacementTests: XCTestCase {
         XCTAssertEqual(rect.maxY, bounds.maxY - 8, accuracy: 0.001)
     }
 
+    func testPrimaryToolbarClearsTopHandlesWhenNeitherSideFits() {
+        for topGap in stride(from: CGFloat(0), through: 97, by: 1) {
+            let selection = NSRect(x: 40, y: 20, width: 1_400, height: bounds.maxY - topGap - 20)
+            let rect = EditorToolbarPlacement.primaryToolbarRect(
+                referenceRect: selection,
+                in: bounds,
+                size: toolbarSize,
+                topSafeInset: 38
+            )
+
+            XCTAssertTrue(bounds.contains(rect))
+            for handle in SelectionView.handlePositions(for: selection) {
+                let hitArea = NSRect(x: handle.x - 6, y: handle.y - 6, width: 12, height: 12)
+                XCTAssertFalse(rect.intersects(hitArea), "top gap \(topGap)")
+            }
+        }
+    }
+
     func testPrimaryToolbarBelowSelectionIsUnaffectedByTopSafeInset() {
         let selection = NSRect(x: 200, y: 300, width: 900, height: 500)
         let rect = EditorToolbarPlacement.primaryToolbarRect(
