@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.32] - 2026-12-30
+
+### Fixed
+- Allow custom OpenAI-compatible translation servers without an API key (#278, 9395a3b)
+- Keep the editor toolbar clear of the top resize handles (#280, 2c938d2)
+
 ## [1.7.31] - 2026-12-20
 
 ### Added
