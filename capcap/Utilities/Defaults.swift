@@ -374,6 +374,8 @@ enum L10n {
     static func dragToRecordAspect(_ ratio: String) -> String {
         String(format: s("dragToRecordAspect"), ratio)
     }
+    static var selectionDetectionModeElements: String { s("selectionDetectionModeElements") }
+    static var selectionDetectionModeWindows: String { s("selectionDetectionModeWindows") }
 
     // Toast
     static var copiedToClipboard: String { s("copiedToClipboard") }

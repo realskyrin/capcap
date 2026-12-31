@@ -209,6 +209,8 @@
 "dragToRecord" = "창을 클릭하거나 드래그하여 녹화";
 "dragToRecordAspectFree" = "창을 클릭하거나 드래그하여 녹화 · 드래그 자유 비율(R)";
 "dragToRecordAspect" = "창을 클릭하거나 드래그하여 녹화 · 비율이 %@로 잠김 · 자유가 될 때까지 R 누르기";
+"selectionDetectionModeElements" = "UI 요소 감지 · Tab: 창";
+"selectionDetectionModeWindows" = "창 감지 · Tab: UI 요소";
 
 /* Toast */
 "copiedToClipboard" = "클립보드에 복사됨";

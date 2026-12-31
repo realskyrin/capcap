@@ -2,7 +2,7 @@ import AppKit
 import ApplicationServices
 import CoreGraphics
 
-struct DetectedWindow: Sendable {
+struct DetectedWindow: Equatable, Sendable {
     // Spotlight 的应用程序面板等系统弹窗位于主菜单下方一层，并非普通浮动窗口
     static let systemPanelLayer = Int(CGWindowLevelForKey(.mainMenuWindow)) - 1
 
@@ -17,9 +17,26 @@ struct DetectedWindow: Sendable {
 
     let name: String
     let windowID: CGWindowID
+    let ownerPID: pid_t
     let layer: Int
     let frame: CGRect   // CG coordinates (global, top-left origin)
     var requiresCompositedScreenBackdrop = false
+
+    init(
+        name: String,
+        windowID: CGWindowID,
+        ownerPID: pid_t = 0,
+        layer: Int,
+        frame: CGRect,
+        requiresCompositedScreenBackdrop: Bool = false
+    ) {
+        self.name = name
+        self.windowID = windowID
+        self.ownerPID = ownerPID
+        self.layer = layer
+        self.frame = frame
+        self.requiresCompositedScreenBackdrop = requiresCompositedScreenBackdrop
+    }
 
     var usesCompositedScreenBackdrop: Bool {
         layer >= 20 || requiresCompositedScreenBackdrop
@@ -182,8 +199,14 @@ class WindowDetector {
 
             let name = info[kCGWindowOwnerName as String] as? String ?? ""
             // 修边后独立窗口截图仍是原尺寸，必须裁冻结屏幕，不能缩放原窗口的透明蒙版。
-            let detected = DetectedWindow(name: name, windowID: windowID, layer: layer, frame: rect,
-                                          requiresCompositedScreenBackdrop: rect != windowFrame)
+            let detected = DetectedWindow(
+                name: name,
+                windowID: windowID,
+                ownerPID: pid,
+                layer: layer,
+                frame: rect,
+                requiresCompositedScreenBackdrop: rect != windowFrame
+            )
 
             guard detected.isSelectableCaptureTarget else { return nil }
             return detected

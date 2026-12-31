@@ -209,6 +209,8 @@
 "dragToRecord" = "Нажмите на окно или перетащите для записи";
 "dragToRecordAspectFree" = "Нажмите на окно или перетащите для записи · Свободное выделение (R)";
 "dragToRecordAspect" = "Нажмите на окно или перетащите для записи · Зафиксировано %@ · R до Свободно";
+"selectionDetectionModeElements" = "Определение элементов интерфейса · Tab: окна";
+"selectionDetectionModeWindows" = "Определение окон · Tab: элементы интерфейса";
 
 /* Toast */
 "copiedToClipboard" = "Скопировано в буфер обмена";
