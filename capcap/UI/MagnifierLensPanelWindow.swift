@@ -146,11 +146,7 @@ final class MagnifierLensPanelWindow: NSPanel {
             x: loc.x + offsetX,
             y: loc.y - offsetY - panelSize.height
         )
-        if let screen = NSScreen.screens.first(where: { screen in
-            let f = screen.frame
-            return loc.x >= f.minX && loc.x <= f.maxX
-                && loc.y >= f.minY && loc.y <= f.maxY
-        }) {
+        if let screen = CaptureScreenGeometry.screen(at: loc) {
             let frame = screen.frame
             let panelRight = origin.x + panelSize.width
             if panelRight > frame.maxX - Self.edgeMargin {

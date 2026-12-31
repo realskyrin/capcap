@@ -812,14 +812,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.handleEditSuspension(draft)
             },
             onComplete: { [weak self] finalImage in
-                self?.handleEditCompletion(finalImage)
+                self?.handleEditCompletion(finalImage, triggerContext: context)
             }
         )
         overlayController?.activate()
         applyHotkeyState()
     }
 
-    private func handleEditCompletion(_ finalImage: NSImage?) {
+    private func handleEditCompletion(_ finalImage: NSImage?, triggerContext: CaptureTriggerContext? = nil) {
         if let finalImage = finalImage {
             let quality = Defaults.screenshotClipboardQuality
             if quality.usesLossyCompression {
@@ -831,13 +831,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 switch result {
                 case .failure:
+                    triggerContext?.finish(.failed)
                     HistoryManager.shared.add(image: finalImage)
                     ToastWindow.show(message: L10n.screenshotCompressionFailed, duration: 3.0)
                 case .success(let output):
-                    ClipboardManager.copyToClipboard(imageOutput: output)
+                    let copied = ClipboardManager.copyToClipboard(imageOutput: output)
+                    if copied {
+                        triggerContext?.mark(.clipboardWritten)
+                    } else {
+                        triggerContext?.finish(.failed)
+                    }
                     let originalPNG = quality == .original ? output.primary.data : nil
                     HistoryManager.shared.add(image: finalImage, originalPNGData: originalPNG)
-                    if Defaults.showCopyToast {
+                    if copied && Defaults.showCopyToast {
                         ToastWindow.show()
                     }
                 }

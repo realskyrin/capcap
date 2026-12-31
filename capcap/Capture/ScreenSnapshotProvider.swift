@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import ScreenCaptureKit
@@ -6,6 +7,49 @@ struct ScreenSnapshotTarget: Sendable {
     let displayID: CGDirectDisplayID
     let bounds: CGRect
     let scale: CGFloat
+    var menuBarHeight: CGFloat = 24
+    var menuBarBounds: CGRect {
+        CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: menuBarHeight)
+    }
+
+    static func current() -> [Self] {
+        NSScreen.screens.compactMap { screen in
+            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID else { return nil }
+            return Self(displayID: id, bounds: CGDisplayBounds(id), scale: screen.backingScaleFactor,
+                        menuBarHeight: max(NSStatusBar.system.thickness, screen.safeAreaInsets.top, screen.frame.maxY - screen.visibleFrame.maxY))
+        }
+    }
+}
+
+enum CaptureScreenGeometry {
+    static func screen(at point: CGPoint) -> NSScreen? {
+        let screens = NSScreen.screens
+        guard let index = screenIndex(at: point, frames: screens.map(\.frame)) else { return nil }
+        return screens[index]
+    }
+
+    static func screenIndex(at point: CGPoint, frames: [CGRect]) -> Int? {
+        // CG 坐标左、上边界归本屏。AppKit 的 y 轴向上，所以接缝上的点归右屏或下屏。
+        var bottomEdge: Int?
+        var rightEdge: Int?
+        var corner: Int?
+        for (index, frame) in frames.enumerated() {
+            guard !frame.isEmpty, point.x >= frame.minX, point.x <= frame.maxX,
+                  point.y >= frame.minY, point.y <= frame.maxY else { continue }
+            if point.x < frame.maxX && point.y > frame.minY { return index }
+            // 若接缝恰好落在桌面外缘，优先只需钳制一个坐标的屏幕，避免取到邻屏的角点。
+            if point.x < frame.maxX { bottomEdge = index }
+            else if point.y > frame.minY { rightEdge = index }
+            else { corner = index }
+        }
+        return bottomEdge ?? rightEdge ?? corner
+    }
+
+    static func cgPoint(for point: CGPoint, in frame: CGRect, primaryHeight: CGFloat) -> CGPoint {
+        // 只把恰好落在外边缘的点移入半开区间，避免舍掉最右一列或最下一行。
+        CGPoint(x: min(point.x, frame.maxX.nextDown),
+                y: min(primaryHeight - point.y, (primaryHeight - frame.minY).nextDown))
+    }
 }
 
 enum ScreenSnapshotEvent: @unchecked Sendable {
@@ -108,18 +152,13 @@ final class ScreenSnapshotProvider: ScreenSnapshotProviding {
                     cacheEpoch: cacheEpoch
                 )
                 guard !Task.isCancelled else { return }
-                let excludedWindows = content.windows.filter { excludingWindowIDs.contains($0.windowID) }
-                guard Set(excludedWindows.map(\.windowID)) == excludingWindowIDs else {
-                    throw ScreenSnapshotProviderError.excludedWindowsNotFound
-                }
-
                 await withTaskGroup(of: ScreenSnapshotEvent.self) { group in
                     for target in targets {
                         group.addTask {
                             await Self.capture(
                                 target: target,
                                 content: content,
-                                excludedWindows: excludedWindows
+                                excludingPanelIDs: excludingWindowIDs
                             )
                         }
                     }
@@ -152,7 +191,7 @@ final class ScreenSnapshotProvider: ScreenSnapshotProviding {
     private static func capture(
         target: ScreenSnapshotTarget,
         content: SCShareableContent,
-        excludedWindows: [SCWindow]
+        excludingPanelIDs: Set<CGWindowID>
     ) async -> ScreenSnapshotEvent {
         guard target.bounds.width > 0,
               target.bounds.height > 0,
@@ -170,10 +209,21 @@ final class ScreenSnapshotProvider: ScreenSnapshotProviding {
             )
         }
 
-        // Capture-only chrome opts out through NSWindow.sharingType = .none.
-        // Exclude only selection panels; other capcap windows remain valid
-        // screenshot targets, and external recorders can still see the panels.
-        let filter = SCContentFilter(display: display, excludingWindows: excludedWindows)
+        let panels = content.windows.filter { excludingPanelIDs.contains($0.windowID) }
+        let filter: SCContentFilter
+        if panels.count == excludingPanelIDs.count {
+            filter = SCContentFilter(display: display, excludingWindows: panels)
+        } else {
+            // 预热面板可能尚未列入共享窗口。按进程排除才能挡住随后出现的面板，再放回可截图的本应用窗口。
+            let pid = ProcessInfo.processInfo.processIdentifier
+            guard let app = content.applications.first(where: { $0.processID == pid }) else {
+                return .failure(displayID: target.displayID, error: ScreenSnapshotProviderError.excludedWindowsNotFound)
+            }
+            let otherAppWindows = content.windows.filter {
+                $0.owningApplication?.processID == pid && !excludingPanelIDs.contains($0.windowID)
+            }
+            filter = SCContentFilter(display: display, excludingApplications: [app], exceptingWindows: otherAppWindows)
+        }
 
         let configuration = Self.makeStreamConfiguration(for: target)
 

@@ -213,7 +213,6 @@ final class OverlayPanelPool {
         }
         warmupTimeoutsByDisplayID.removeValue(forKey: displayID)?.cancel()
         (panel.contentView as? OverlayWarmupView)?.cancelPresentationTracking()
-        panel.contentView = nil
         return panel
     }
 
@@ -237,7 +236,8 @@ final class OverlayPanelPool {
     private func resetForStorage(_ panel: OverlayPanel) {
         _ = panel.makeFirstResponder(nil)
         panel.orderOut(nil)
-        panel.contentView = nil
+        // 释放上一轮选区，同时给复用窗口保留有尺寸的内容视图。
+        panel.contentView = NSView(frame: NSRect(origin: .zero, size: panel.frame.size))
         panel.initialFirstResponder = nil
         panel.ignoresMouseEvents = true
         panel.acceptsMouseMovedEvents = false
@@ -326,21 +326,26 @@ final class OverlayPanel: NSPanel, NSWindowDelegate {
         if configuredSurface != signature {
             presentedSurface = nil
         }
+        configuredSurface = signature
         surfacePresentationToken &+= 1
         // The frozen desktop fills this panel. Lock both frame movement and
         // live resizing so screen-edge drags always reach SelectionView instead
         // of moving or scaling the pre-captured background.
         isMovable = false
         isMovableByWindowBackground = false
-        styleMask.remove(.resizable)
-        setFrame(screen.frame, display: false)
+        if styleMask.contains(.resizable) { styleMask.remove(.resizable) }
         minSize = screen.frame.size
         maxSize = screen.frame.size
         contentMinSize = screen.frame.size
         contentMaxSize = screen.frame.size
-        configuredSurface = signature
         delegate = self
+        setFrame(screen.frame, display: false)
         return surfacePresentationToken
+    }
+
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        // 程序化设置外框会绕过 windowWillResize 和最小尺寸；选区只能使用本次租用的屏幕坐标。
+        super.setFrame(configuredSurface?.frame ?? frameRect, display: flag)
     }
 
     func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {

@@ -1718,7 +1718,7 @@ class EditWindowController {
         }
         if let image = canvasView.resolveBaseImageForEditing() {
             hostSelectionView.selectionSizeLabelOverride = Self.sizeLabelText(
-                for: canvasView.imageRotation.orientedSize(image.size)
+                for: canvasView.imageRotation.orientedSize(image.backingPixelSize)
             )
         }
         beautifyContainerView?.canvasSizeDidChange()
@@ -1784,7 +1784,7 @@ class EditWindowController {
         hostSelectionView.updateSelectionRect(layout.viewport)
         hostSelectionView.selectionLocked = true
         hostSelectionView.selectionSizeLabelOverride = Self.sizeLabelText(
-            for: canvasView.imageRotation.orientedSize(image.size)
+            for: canvasView.imageRotation.orientedSize(image.backingPixelSize)
         )
 
         updateCanvasScrollAvailability()
@@ -2201,6 +2201,7 @@ class EditWindowController {
         let capturer = ScrollCapturer(
             rect: captureRect,
             screen: screen,
+            selectedWindow: hostSelectionView?.windowDetector?.windowAt(cgPoint: CGPoint(x: captureRect.midX, y: captureRect.midY)),
             // Exclude the entire selection overlay, not just the hint. Its
             // dimming cutout can leave antialiased pixels at capture edges,
             // which become horizontal bands when frame bottoms are stitched.
@@ -3455,7 +3456,7 @@ class EditWindowController {
         }
         canvasView?.captureRect = captureRect
         if let image = canvasView?.resolveBaseImageForEditing(), let rotation = canvasView?.imageRotation {
-            hostSelectionView?.selectionSizeLabelOverride = Self.sizeLabelText(for: rotation.orientedSize(image.size))
+            hostSelectionView?.selectionSizeLabelOverride = Self.sizeLabelText(for: rotation.orientedSize(image.backingPixelSize))
         }
         beautifyContainerView?.canvasSizeDidChange()
         updateCanvasFrameForBeautify()

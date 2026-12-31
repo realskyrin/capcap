@@ -36,6 +36,11 @@ extension NSImage {
             }
     }
 
+    var backingPixelSize: NSSize {
+        guard let cgImage = cgImagePreservingBacking() else { return size }
+        return NSSize(width: cgImage.width, height: cgImage.height)
+    }
+
     func cgImagePreservingBacking() -> CGImage? {
         if let cgImage = highestResolutionBitmapRep?.cgImage {
             return cgImage
